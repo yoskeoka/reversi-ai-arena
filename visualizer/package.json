@@ -16,7 +16,7 @@
   "devDependencies": {
     "typescript": "^7.0.2",
     "vite": "^7.3.8",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.1",
     "@playwright/test": "^1.55.0",
     "playwright": "^1.55.0"
   }
