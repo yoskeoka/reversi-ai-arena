@@ -12,6 +12,9 @@ on:
       - ".github/workflows/visualizer-ci.yml"
       - "visualizer/**"
 
+permissions:
+  contents: read
+
 jobs:
   visualizer:
     runs-on: ubuntu-latest

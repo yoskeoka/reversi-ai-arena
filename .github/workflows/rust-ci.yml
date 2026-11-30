@@ -38,8 +38,14 @@ on:
       - "tools/release-packager/**"
       - "docs/specs/submittable-artifacts.md"
 
+permissions:
+  contents: read
+
 jobs:
   detect:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.filter.outputs.full }}
