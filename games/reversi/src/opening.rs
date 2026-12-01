@@ -9,6 +9,17 @@ pub const XOT_LEN: usize = 8;
 const ROW_BYTES: usize = XOT_LEN * 2 + 1;
 pub type OpeningMoves = [Position; XOT_LEN];
 
+fn sha256_hex(data: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let digest = Sha256::digest(data);
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    encoded
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ruleset {
     Standard,
@@ -80,7 +91,7 @@ fn parse_row(row: &[u8; ROW_BYTES]) -> Result<OpeningMoves, String> {
 }
 
 pub fn validate_corpus(data: &[u8], rows: usize, expected_sha256: &str) -> Result<(), String> {
-    let digest = format!("{:x}", Sha256::digest(data));
+    let digest = sha256_hex(data);
     if digest != expected_sha256 {
         return Err(format!(
             "SHA-256 mismatch: expected {expected_sha256}, got {digest}"
@@ -141,14 +152,18 @@ mod tests {
 
     #[test]
     fn corpus_validation_checks_digest_format_and_engine_legality() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         let row = b"f5d6c4d3c2b3b4b5\n";
-        let digest = |data: &[u8]| format!("{:x}", Sha256::digest(data));
-        validate_corpus(row, 1, &digest(row)).unwrap();
+        let digest = sha256_hex(row);
+        validate_corpus(row, 1, &digest).unwrap();
         assert!(validate_corpus(row, 1, "different").is_err());
         for invalid in [b"X5d6c4d3c2b3b4b5\n", b"a1d6c4d3c2b3b4b5\n"] {
-            assert!(validate_corpus(invalid, 1, &digest(invalid)).is_err());
+            assert!(validate_corpus(invalid, 1, &sha256_hex(invalid)).is_err());
         }
         let duplicate = row.repeat(2);
-        assert!(validate_corpus(&duplicate, 2, &digest(&duplicate)).is_err());
+        assert!(validate_corpus(&duplicate, 2, &sha256_hex(&duplicate)).is_err());
     }
 }
