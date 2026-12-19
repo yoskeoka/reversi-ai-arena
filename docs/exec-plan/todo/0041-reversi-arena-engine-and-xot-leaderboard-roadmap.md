@@ -12,7 +12,7 @@ Addresses: N/A
 
 Compare the Reversi engine and AI that `reversi-ai-arena` currently runs with the more developed implementation in `reversi-adventure`, then divide useful adaptations into small, measurable steps. The aim is to make Reversi Arena matches useful for observing real progress in the viewer while keeping the game master and platform contracts stable.
 
-This parent is complete when the implementation differences, evidence limits, child-plan boundaries, and unresolved product choices are reviewed. It does not mean that the bot is stronger, XOT Large has a public leaderboard, the viewer polls live matches, or issue `ai-arena#122` is closed.
+This parent is complete when the implementation differences, evidence limits, child-plan boundaries, and unresolved product choices are reviewed. It does not mean that the bot is stronger, XOT Large has a public leaderboard, the viewer polls live matches, or the local replay-fixture issue is resolved.
 
 The migration is adaptation work: both implementations share Reversi ancestry, but their board representations, search APIs, runtime limits, and evaluator score semantics have diverged. A child plan must name the exact source revision and copy/adapt only the selected behavior.
 
@@ -42,7 +42,7 @@ Child plans are created from the latest `main` of the repository that owns the c
 
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
-| 0 | `ai-arena` | Advance issue `0122`: define and publish the versioned public replay/final-state fixture pair and its anonymous endpoint compatibility check. Keep the platform payload opaque and Reversi decoding in the game repository. | A fixture generated from public game-master transport is consumed by the viewer contract check; private `record.json` and `history.json` are not inputs. |
+| 0 | `ai-arena` | Advance `ai-arena/docs/issues/0122-phase8-reversi-public-replay-fixture-contract.md`: define and publish the versioned public replay/final-state fixture pair and its anonymous endpoint compatibility check. Keep the platform payload opaque and Reversi decoding in the game repository. | A fixture generated from public game-master transport is consumed by the viewer contract check; private `record.json` and `history.json` are not inputs. |
 | 1 | `reversi-ai-arena` | Define an AI-facing board adapter and differential correctness corpus between Arena rules and the selected Adventure source behavior. | Legal moves, pass handling, terminal detection, and score conversion agree on the bounded corpus before search changes are measured. |
 | 2 | `reversi-ai-arena` | Port a first search improvement with the current evaluator held fixed, beginning with alpha-beta/Negascout-compatible pruning and explicit move ordering. | Same-position output and completed-depth evidence, plus WASI time/memory measurements under the registered runtime budget. |
 | 3 | `reversi-ai-arena` | Add iterative deepening and a transposition table as a separately reviewable step; assess the exact endgame solver in its own follow-up if its resource profile warrants it. | Deterministic timeout/fallback behavior, table lifecycle correctness, and target-runtime bounds. Exact search is not assumed to fit merely because native results did. |
@@ -70,9 +70,9 @@ The formula is a proposed operational interpretation of the requested 10% band a
 
 Before implementation, the child plan must choose between an operator-only XOT Large ranking and a public second leaderboard, and state who starts match batches, how the participating bot versions are frozen, and how each ruleset's results are interpreted. Standard and XOT Large remain separate fixed competitions.
 
-## Viewer and issue 0122 relationship
+## Viewer and local fixture issue relationship
 
-Issue `ai-arena/docs/issues/0122-phase8-reversi-public-replay-fixture-contract.md` concerns the shared terminal replay/final-state fixture boundary. It is useful for verifying the viewer's replay decoder, but it does not block engine adaptation, near-best selection, or creation of ranking scopes. Finish that fixture contract before calling the viewer's replay path verified. The in-progress polling integration is a separate consumer of the public latest-state contract; live match visibility must not be inferred from a terminal fixture alone.
+`ai-arena/docs/issues/0122-phase8-reversi-public-replay-fixture-contract.md` concerns the shared terminal replay/final-state fixture boundary. It is useful for verifying the viewer's replay decoder, but it does not block engine adaptation, near-best selection, or creation of ranking scopes. Finish that fixture contract before calling the viewer's replay path verified. The in-progress polling integration is a separate consumer of the public latest-state contract; live match visibility must not be inferred from a terminal fixture alone.
 
 ## Dependencies and ordering
 
@@ -84,7 +84,7 @@ AI board adapter and correctness corpus
 
 existing XOT Large ruleset ──> separate XOT Large match generation/ranking
 
-ai-arena issue 0122 fixture ──> viewer replay verification
+local replay-fixture contract ──> viewer replay verification
 public latest-state polling ──> viewer live progression ──> polling evidence
 ```
 
@@ -95,7 +95,7 @@ Search and ranking work can proceed independently after the parent is reviewed. 
 - Replacing the Arena game master or creating a shared live library with `reversi-adventure`.
 - Importing every source search optimization, Strategic feature, coefficient, or opening policy at once.
 - Treating faster native search, feature exposure, or completed experiments as proof of stronger Arena play.
-- Implementing a public leaderboard, recurring tournament service, viewer polling, event streaming, or issue 0122 within this parent-plan change.
+- Implementing a public leaderboard, recurring tournament service, viewer polling, event streaming, or completing the local replay-fixture issue within this parent-plan change.
 - Combining Standard and XOT Large into one ranking or changing ruleset between matches in a competition.
 
 ## Parent-plan review criteria
@@ -104,7 +104,7 @@ Search and ranking work can proceed independently after the parent is reviewed. 
 - Each child plan has one owning repository, a bounded change, a prerequisite, and observable correctness/strength/resource evidence.
 - The near-best formula uses a common normalized score and leaves sampling/rounding details for an explicit reviewed contract.
 - XOT Large is treated as existing game support with a separate tournament/ranking scope.
-- Issue 0122 and viewer polling are connected to the replay demonstration without becoming prerequisites for engine or ranking work.
+- The local replay-fixture issue and viewer polling are connected to the replay demonstration without becoming prerequisites for engine or ranking work.
 
 ## Change map and verification
 
