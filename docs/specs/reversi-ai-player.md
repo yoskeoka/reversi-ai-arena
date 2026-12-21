@@ -88,3 +88,36 @@ clearly more selective than the fixture bots.
     representative board state
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
+
+### Offline board compatibility
+
+One offline test checks a fixed set of named boards against the Arena game
+master and saved results from a fixed Reversi Adventure commit.
+
+The set spans standard and XOT starts, midgames, and endgames. It includes
+corner and edge captures, flips in more than one direction, forced passes,
+full boards, draws, and wipeouts.
+
+- The test adapter uses one 64-bit mask per color. Square order starts at
+  a1 (bit 0) and goes row by row to h8 (bit 63). The masks cannot overlap.
+  The adapter rejects a board of the wrong size or a square off the board.
+  Captures cannot wrap around an edge.
+- The test checks legal moves for both colors. For the side to move, it
+  checks which discs flip and the board after each move. An illegal move
+  or a pass when a move is legal leaves the board and turn as they were.
+- The test supplies the side to move and the pass count. Each accepted
+  action adds one to the turn number. Arena switches sides unless play
+  ends. A placement resets the pass count.
+- A full board ends play at once. On a board with empty squares and no
+  legal moves for either side, the second pass ends play. The test runs
+  Arena's explicit passes before it compares the side to move or the
+  outcome with Adventure.
+- Scores count discs on the board. For each side, the signed score is its
+  count minus the other side's count. These counts also decide the result
+  of a normal game. When play ends, no side can act.
+- The test calls the player more than once for each active board. Each
+  call uses matching state and hints and must yield the same move or pass
+  as the pinned Arena player.
+
+The adapter and saved boards are compiled only for tests. The player builds
+and tests run with the files in this repository.
