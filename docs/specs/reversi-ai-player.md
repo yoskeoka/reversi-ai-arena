@@ -35,7 +35,7 @@ consumer of the Reversi game and protocol crates while shipping through the
   times out, the game-master path is expected to treat that result as an
   immediate loss for the player.
 
-## Robustness On Inconsistent Turn Payloads
+## Robustness on inconsistent turn payloads
 
 - There is no separate Reversi-specific repair protocol for malformed JSON-RPC
   turn messages beyond normal transport decode failure.
@@ -66,7 +66,9 @@ non-trivial move selection logic that combines:
 
 The player searches two plies when more than 12 squares are empty and three
 plies when 12 or fewer are empty. Each simulated placement or explicit pass
-uses one ply. A finished game is evaluated immediately. Among equally
+uses one ply.
+
+A finished game is evaluated immediately. Among equally
 best-scoring placements, the player selects the smallest row, then the
 smallest column.
 
