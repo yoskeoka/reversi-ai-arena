@@ -89,33 +89,35 @@ clearly more selective than the fixture bots.
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
 
-### Offline Board Compatibility
+### Offline board compatibility
 
-One offline player test checks a bounded, named corpus against the Arena
-game master and frozen results from a pinned Reversi Adventure revision.
-It checks standard and official XOT starts, midgames, and endgames,
-including corner and edge captures, multi-direction flips, forced passes,
-exhaustion with empty squares, last-square completion, draws, and wipeouts.
+One offline test checks a fixed set of named boards against the Arena game
+master and saved results from a fixed Reversi Adventure commit.
 
-- The private test adapter represents Black and White as disjoint 64-bit
-  masks in row-major order from a1 (bit 0) to h8 (bit 63). It rejects
-  malformed boards and out-of-range coordinates. Captures cannot wrap
-  across an edge.
-- For well-formed turns, legal placements for both colors, active-side
-  flips and placement successors must agree with the references. Illegal
-  placements and voluntary passes leave the state unchanged.
-- The harness supplies the acting color and consecutive pass count
-  explicitly. Arena switches sides after each accepted action, advances
-  the turn by one, and resets the pass count after a placement. A full
-  board ends immediately. A non-full exhausted board ends only after two
-  consecutive explicit passes. The harness compares Adventure's next
-  playable side or terminal outcome after accounting for those passes.
-- Disc counts include occupied squares only. Signed disc differences use
-  own minus opponent, and normal winners follow the final raw counts.
-  Completed states have no actor and accept no further actions.
-- With consistent visible state and hints, repeated player calls on each
-  active fixture must return the exact action captured from the pinned
-  Arena player, including explicit passes.
+The set spans standard and XOT starts, midgames, and endgames. It includes
+corner and edge captures, flips in more than one direction, forced passes,
+full boards, draws, and wipeouts.
 
-The adapter and frozen corpus are compiled only for tests. Ordinary player
-builds and tests require no Adventure checkout or fixture generation.
+- The test adapter uses one 64-bit mask per color. Square order starts at
+  a1 (bit 0) and goes row by row to h8 (bit 63). The masks cannot overlap.
+  The adapter rejects a board of the wrong size or a square off the board.
+  Captures cannot wrap around an edge.
+- The test checks legal moves for both colors. For the side to move, it
+  checks which discs flip and the board after each move. An illegal move
+  or a pass when a move is legal leaves the board and turn as they were.
+- The test supplies the side to move and the pass count. Each accepted
+  action adds one to the turn number. Arena switches sides unless play
+  ends. A placement resets the pass count.
+- A full board ends play at once. On a board with empty squares and no
+  legal moves for either side, the second pass ends play. The test runs
+  Arena's explicit passes before it compares the side to move or the
+  outcome with Adventure.
+- Scores count discs on the board. For each side, the signed score is its
+  count minus the other side's count. These counts also decide the result
+  of a normal game. When play ends, no side can act.
+- The test calls the player more than once for each active board. Each
+  call uses matching state and hints and must yield the same move or pass
+  as the pinned Arena player.
+
+The adapter and saved boards are compiled only for tests. The player builds
+and tests run with the files in this repository.

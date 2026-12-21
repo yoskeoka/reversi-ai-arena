@@ -1,22 +1,22 @@
-# Board differential cases
+# Board test cases
 
-`board-cases.json` is generated from the exact commits in the recipe below.
-Rows and columns are zero-based in the APIs. In the JSON, a1 is bit 0 and
-h8 is bit 63. Masks use 16 hexadecimal digits. A placement entry contains the
-coordinate, flipped mask, and Adventure's normalized outcome after the move.
-The latter records the next playable color and winner (including a draw).
-A null player and null winner indicate no respective value.
+The test reads `board-cases.json` from disk. The steps below make the file
+again from the same Arena and Adventure commits.
 
-Official XOT coordinates are from row 2 (one-based) of each Arena corpus.
-The standard prefixes extend the same deterministic game by taking the first
-legal Arena placement and recording explicit passes as `--`. Synthetic cases
-specify board and turn state directly.
+- Row and column counts start at zero. The masks use 16 hex digits, with
+  a1 as bit 0 and h8 as bit 63.
+- Each move has a square, a mask of flipped discs, and two fields for
+  what comes next in Adventure. One holds the side to move. The other
+  holds the win or draw. A field is `null` when it has no value.
+- Each XOT start uses row 2 of its list. From the standard start, each
+  step takes the first legal Arena move. A pass is `--`. The other cases
+  set the board and turn by hand.
 
-Regenerate from the Arena repository root with Bash, Git, Rust 1.98.1 and Cargo.
-The commands use the sibling Adventure checkout only to extract pinned
-sources into a temporary directory. Set `ADVENTURE_REPO` to its absolute
-path and optionally set `BOARD_CASE_OUTPUT` to an alternate output file.
-The ordinary test reads the checked-in JSON offline.
+Run the steps from the Arena repo root. You need Bash, Git, and Rust 1.98.1.
+Set `ADVENTURE_REPO` to the full path of the Adventure clone. The steps
+copy the sources to a temp directory.
+
+Set `BOARD_CASE_OUTPUT` to write to a different file.
 
 Fixture SHA-256
 
