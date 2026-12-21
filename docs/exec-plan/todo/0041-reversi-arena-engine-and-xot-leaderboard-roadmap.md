@@ -40,6 +40,10 @@ The migration is adaptation work: both implementations share Reversi ancestry, b
 
 Child plans are created from the latest `main` of the repository that owns the change. They may proceed independently where the dependencies below allow it.
 
+Unit 1 was completed in PR #116, which added the offline adapter and differential
+corpus. The next engine step is unit 2, detailed in
+`docs/exec-plan/todo/0043-reversi-arena-search-pruning.md`.
+
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
 | 0 | `ai-arena` | Advance `ai-arena/docs/issues/0122-phase8-reversi-public-replay-fixture-contract.md`: define and publish the versioned public replay/final-state fixture pair and its anonymous endpoint compatibility check. Keep the platform payload opaque and Reversi decoding in the game repository. | A fixture generated from public game-master transport is consumed by the viewer contract check; private `record.json` and `history.json` are not inputs. |
