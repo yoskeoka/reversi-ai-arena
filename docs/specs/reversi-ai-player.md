@@ -64,8 +64,11 @@ non-trivial move selection logic that combines:
 - mobility pressure on the opponent
 - edge and disc-balance heuristics as tie-break support
 
-A shallow search is acceptable for Phase 2 as long as it is deterministic and
-clearly more selective than the fixture bots.
+The player searches two plies when more than 12 squares are empty and three
+plies when 12 or fewer are empty. Each simulated placement or explicit pass
+uses one ply. A finished game is evaluated immediately. Among equally
+best-scoring placements, the player selects the smallest row, then the
+smallest column.
 
 ## Fixture Ownership
 

@@ -91,43 +91,24 @@ pub fn game_over_ack_response(id: &str) -> Result<Response, serde_json::Error> {
 /// Chooses a deterministic action from the current visible board and legal hints.
 pub fn choose_action(state: &VisibleState, hint: &LegalActionHint) -> Action {
     let believed_turn = infer_believed_turn(state, hint);
-    if believed_turn.legal_actions.is_empty() {
-        return Action {
+    let mut search = Search::new(believed_turn.current_player);
+    match search.best_move(state, believed_turn.legal_actions) {
+        Some((position, _)) => Action {
+            kind: ActionKind::Place,
+            position: Some(position),
+        },
+        None => Action {
             kind: ActionKind::Pass,
             position: None,
-        };
+        },
     }
+}
 
-    let search_depth: u8 = if count_empty_cells(&state.board) <= 12 {
+fn search_depth(state: &VisibleState) -> u8 {
+    if count_empty_cells(&state.board) <= 12 {
         3
     } else {
         2
-    };
-
-    let mut ordered_actions = believed_turn.legal_actions.clone();
-    ordered_actions.sort_by_key(|position| (position.row, position.col));
-
-    let mut best_position = ordered_actions[0];
-    let mut best_score = i32::MIN;
-    for position in ordered_actions {
-        let candidate_state = simulate_action(state, believed_turn.current_player, position);
-        let score = minimax(
-            &candidate_state,
-            search_depth.saturating_sub(1),
-            believed_turn.current_player,
-        );
-        if score > best_score
-            || (score == best_score
-                && (position.row, position.col) < (best_position.row, best_position.col))
-        {
-            best_score = score;
-            best_position = position;
-        }
-    }
-
-    Action {
-        kind: ActionKind::Place,
-        position: Some(best_position),
     }
 }
 
@@ -197,47 +178,106 @@ fn simulate_action(
     match_state
 }
 
-fn minimax(state: &MatchState, depth: u8, root_player: PlayerColor) -> i32 {
-    if depth == 0 || state.completed || state.current_player.is_none() {
-        return evaluate_state(state, root_player);
-    }
+struct Search {
+    root_player: PlayerColor,
+    #[cfg(test)]
+    stats: search_tests::SearchStats,
+    #[cfg(test)]
+    coordinate_only: bool,
+}
 
-    let current_player = state.current_player.expect("current player");
-    let legal_actions = state.legal_actions_for(current_player);
-    if legal_actions.is_empty() {
-        let mut passed = state.clone();
-        passed
-            .apply_valid_action(&Action {
-                kind: ActionKind::Pass,
-                position: None,
-            })
-            .expect("forced pass");
-        return minimax(&passed, depth.saturating_sub(1), root_player);
-    }
-
-    let mut ordered_actions = legal_actions;
-    ordered_actions.sort_by_key(|position| (position.row, position.col));
-
-    let mut best = if current_player == root_player {
-        i32::MIN
-    } else {
-        i32::MAX
-    };
-    for position in ordered_actions {
-        let mut next = state.clone();
-        next.apply_valid_action(&Action {
-            kind: ActionKind::Place,
-            position: Some(position),
-        })
-        .expect("legal action");
-        let score = minimax(&next, depth.saturating_sub(1), root_player);
-        if current_player == root_player {
-            best = best.max(score);
-        } else {
-            best = best.min(score);
+impl Search {
+    fn new(root_player: PlayerColor) -> Self {
+        Self {
+            root_player,
+            #[cfg(test)]
+            stats: search_tests::SearchStats::default(),
+            #[cfg(test)]
+            coordinate_only: false,
         }
     }
-    best
+
+    fn best_move(
+        &mut self,
+        state: &VisibleState,
+        mut actions: Vec<Position>,
+    ) -> Option<(Position, i32)> {
+        let mut best_position = *actions.first()?;
+        let depth = search_depth(state);
+        actions.sort_unstable_by_key(|position| (position.row, position.col));
+
+        let mut best_score = i32::MIN;
+        for position in actions {
+            let next = simulate_action(state, self.root_player, position);
+            let score = self.alpha_beta(&next, depth - 1, best_score, i32::MAX);
+            // A cutoff can return the incumbent as an upper bound. In
+            // coordinate order, only a strict improvement can replace it.
+            if score > best_score {
+                best_score = score;
+                best_position = position;
+            }
+        }
+        Some((best_position, best_score))
+    }
+
+    fn alpha_beta(&mut self, state: &MatchState, depth: u8, mut alpha: i32, mut beta: i32) -> i32 {
+        #[cfg(test)]
+        {
+            self.stats.visits += 1;
+        }
+        if depth == 0 || state.completed || state.current_player.is_none() {
+            #[cfg(test)]
+            {
+                self.stats.leaves += 1;
+            }
+            return evaluate_state(state, self.root_player);
+        }
+
+        let current_player = state.current_player.expect("current player");
+        let mut actions = state.legal_actions_for(current_player);
+        if actions.is_empty() {
+            let mut passed = state.clone();
+            passed
+                .apply_valid_action(&Action {
+                    kind: ActionKind::Pass,
+                    position: None,
+                })
+                .expect("forced pass");
+            return self.alpha_beta(&passed, depth - 1, alpha, beta);
+        }
+
+        actions.sort_unstable_by_key(|position| {
+            let corner = CORNERS.contains(&(position.row.into(), position.col.into()));
+            #[cfg(test)]
+            let corner = corner && !self.coordinate_only;
+            (!corner, position.row, position.col)
+        });
+
+        let maximizing = current_player == self.root_player;
+        let mut best = if maximizing { i32::MIN } else { i32::MAX };
+        for position in actions {
+            if alpha >= beta {
+                #[cfg(test)]
+                self.stats.record_cutoff(maximizing);
+                break;
+            }
+            let mut next = state.clone();
+            next.apply_valid_action(&Action {
+                kind: ActionKind::Place,
+                position: Some(position),
+            })
+            .expect("legal action");
+            let score = self.alpha_beta(&next, depth - 1, alpha, beta);
+            if maximizing {
+                best = best.max(score);
+                alpha = alpha.max(best);
+            } else {
+                best = best.min(score);
+                beta = beta.min(best);
+            }
+        }
+        best
+    }
 }
 
 fn evaluate_state(state: &MatchState, root_player: PlayerColor) -> i32 {
@@ -542,3 +582,6 @@ mod tests {
 
 #[cfg(test)]
 mod board;
+
+#[cfg(test)]
+mod search_tests;

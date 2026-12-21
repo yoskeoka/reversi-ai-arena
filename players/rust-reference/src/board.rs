@@ -17,7 +17,7 @@ const SHIFTS: [fn(u64) -> u64; 8] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Board {
+pub(super) struct Board {
     black: u64,
     white: u64,
 }
@@ -29,7 +29,7 @@ fn square(position: Position) -> Option<u64> {
 }
 
 impl Board {
-    fn from_masks(black: u64, white: u64) -> Option<Self> {
+    pub(super) fn from_masks(black: u64, white: u64) -> Option<Self> {
         (black & white == 0).then_some(Self { black, white })
     }
 
@@ -48,7 +48,7 @@ impl Board {
         Some(board)
     }
 
-    fn rows(self) -> [[Disc; BOARD_SIZE]; BOARD_SIZE] {
+    pub(super) fn rows(self) -> [[Disc; BOARD_SIZE]; BOARD_SIZE] {
         std::array::from_fn(|row| {
             std::array::from_fn(|col| {
                 let bit = 1 << (row * BOARD_SIZE + col);
