@@ -539,3 +539,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod board;

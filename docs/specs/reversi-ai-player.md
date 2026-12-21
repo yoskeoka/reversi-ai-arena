@@ -88,3 +88,34 @@ clearly more selective than the fixture bots.
     representative board state
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
+
+### Offline Board Compatibility
+
+One offline player test checks a bounded, named corpus against the Arena
+game master and frozen results from a pinned Reversi Adventure revision.
+It checks standard and official XOT starts, midgames, and endgames,
+including corner and edge captures, multi-direction flips, forced passes,
+exhaustion with empty squares, last-square completion, draws, and wipeouts.
+
+- The private test adapter represents Black and White as disjoint 64-bit
+  masks in row-major order from a1 (bit 0) to h8 (bit 63). It rejects
+  malformed boards and out-of-range coordinates. Captures cannot wrap
+  across an edge.
+- For well-formed turns, legal placements for both colors, active-side
+  flips and placement successors must agree with the references. Illegal
+  placements and voluntary passes leave the state unchanged.
+- The harness supplies the acting color and consecutive pass count
+  explicitly. Arena switches sides after each accepted action, advances
+  the turn by one, and resets the pass count after a placement. A full
+  board ends immediately. A non-full exhausted board ends only after two
+  consecutive explicit passes. The harness compares Adventure's next
+  playable side or terminal outcome after accounting for those passes.
+- Disc counts include occupied squares only. Signed disc differences use
+  own minus opponent, and normal winners follow the final raw counts.
+  Completed states have no actor and accept no further actions.
+- With consistent visible state and hints, repeated player calls on each
+  active fixture must return the exact action captured from the pinned
+  Arena player, including explicit passes.
+
+The adapter and frozen corpus are compiled only for tests. Ordinary player
+builds and tests require no Adventure checkout or fixture generation.
