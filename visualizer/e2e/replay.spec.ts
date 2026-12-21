@@ -16,7 +16,12 @@ test("discovers and replays a public completed match without private requests or
   const match = { match_id: "match-a2471327-1111-4111-8111-111111111111", selected_run_id: "selected-run", lifecycle_state: "completed", completed_at: "2026-09-15T01:02:03Z", participants: [{ player_id: "black", display_name: "hoge1", ai_submission_id: "e651021e-1111-4111-8111-111111111111" }, { player_id: "white", display_name: "hoge2", ai_submission_id: "revision-white" }], game: { game_id: "reversi", game_version: "1.0.0", ruleset_version: "standard" } };
   const board = Array.from({ length: 8 }, (_, row) => Array.from({ length: 8 }, (_, col) => (row === 3 && col === 3) || (row === 4 && col === 4) ? "white" : (row === 3 && col === 4) || (row === 4 && col === 3) ? "black" : "empty"));
   const seen: string[] = [];
-  page.on("request", (request) => { if (request.url().startsWith(base)) seen.push(request.url()); });
+  page.on("request", (request) => {
+    const url = request.url();
+    if (new URL(url).origin === base) {
+      seen.push(url);
+    }
+  });
   await page.route(`${base}/**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const body = path.endsWith("/matches") ? { pagination: { page: 1, limit: 20, total: 1, total_pages: 1 }, available_ruleset_versions: ["standard", "alternate"], items: [match] }

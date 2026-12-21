@@ -70,6 +70,8 @@ not a program that `ai-arena` hosts or executes.
   first page. A deep-linked ruleset missing from response metadata remains
   visible as unavailable rather than being silently replaced. With neither
   API nor match selection the viewer renders its built-in fixture.
+  The browser check for the staging profile counts requests whose parsed
+  origin exactly matches the staging public API origin.
 - Game-major selection is deliberately unsupported in this version.
 - Terminal replay accepts `format: "reversi/replay"` and `version: "1"` only.
   Its Reversi-owned payload supplies `board_size`, `opening`, `ruleset`, and
