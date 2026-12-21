@@ -48,7 +48,8 @@ All nine WASI match pairs agreed on the opening, full action sequence, final
 board, scores, and result. Both builds completed every decision under the
 1,000 ms deadline and 64-page WASI cap. The shared post-match notification
 failure is tracked in `docs/issues/0004-reference-player-game-over-summary.md`.
-Unit 3 is the next search step and needs a child plan.
+Unit 3 is the next search step, detailed in
+[plan 0044](0044-reversi-arena-engine-and-xot-leaderboard-iterative-deepening-tt.md).
 
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
