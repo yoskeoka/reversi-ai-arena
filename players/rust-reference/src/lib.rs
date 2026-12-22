@@ -1,5 +1,7 @@
 //! Rust reference-player protocol helpers and heuristic move selection.
 
+use std::time::{Duration, Instant};
+
 use aiarena_protocol::{
     Request, Response, Transport,
     player::{GameOverResult, InitResult, Runtime, SidecarManifest, SidecarProtocol},
@@ -9,6 +11,9 @@ use reversi_game::{
     RULESET_VERSION, ReversiPlayerGameOverParams, ReversiPlayerInitParams, ReversiPlayerTurnParams,
     ReversiPlayerTurnResult, VisibleState, engine::BOARD_SIZE, engine::MatchState,
 };
+
+mod transposition;
+use transposition::{Key, Table};
 
 type BoardCoordinate = (usize, usize);
 type CornerAdjacency = (BoardCoordinate, &'static [BoardCoordinate]);
@@ -88,28 +93,94 @@ pub fn game_over_ack_response(id: &str) -> Result<Response, serde_json::Error> {
     Response::success(id, &GameOverResult::ack())
 }
 
-/// Chooses a deterministic action from the current visible board and legal hints.
+const SOFT_TURN_LIMIT: Duration = Duration::from_millis(700);
+
+/// Chooses a legal action using the reference player's soft turn budget.
 pub fn choose_action(state: &VisibleState, hint: &LegalActionHint) -> Action {
-    let believed_turn = infer_believed_turn(state, hint);
-    let mut search = Search::new(believed_turn.current_player);
-    match search.best_move(state, believed_turn.legal_actions) {
-        Some((position, _)) => Action {
-            kind: ActionKind::Place,
-            position: Some(position),
+    choose_action_since(state, hint, Instant::now())
+}
+
+/// Includes time already spent dispatching and decoding the typed turn.
+pub fn choose_action_since(
+    state: &VisibleState,
+    hint: &LegalActionHint,
+    started: Instant,
+) -> Action {
+    choose_action_with_clock(state, hint, || started.elapsed() >= SOFT_TURN_LIMIT)
+}
+
+fn choose_action_with_clock(
+    state: &VisibleState,
+    hint: &LegalActionHint,
+    expired: impl Fn() -> bool,
+) -> Action {
+    let BelievedTurn {
+        current_player,
+        mut legal_actions,
+    } = infer_believed_turn(state, hint);
+    sort_coordinates(&mut legal_actions);
+    let Some(&fallback) = legal_actions.first() else {
+        #[cfg(feature = "search-diagnostics")]
+        eprintln!(
+            "reversi-search turn={} depth=0 visits=0 stop=pass",
+            state.turn
+        );
+        return action_for(None);
+    };
+    let horizon = (2 * count_empty_on_state(&match_state_from_visible_state(state)) + 2) as u8;
+    let mut search = Search::new(current_player, expired, Some(Table::new()));
+    let (position, _depth) = search.deepen(state, &legal_actions, fallback, horizon);
+    #[cfg(feature = "search-diagnostics")]
+    eprintln!(
+        "reversi-search turn={} depth={} visits={} stop={} table_bytes={}",
+        state.turn,
+        _depth,
+        search.visits,
+        if _depth == horizon {
+            "horizon"
+        } else {
+            "deadline"
         },
-        None => Action {
-            kind: ActionKind::Pass,
-            position: None,
+        transposition::STORAGE_BYTES,
+    );
+    action_for(Some(position))
+}
+
+fn action_for(position: Option<Position>) -> Action {
+    Action {
+        kind: if position.is_some() {
+            ActionKind::Place
+        } else {
+            ActionKind::Pass
         },
+        position,
     }
 }
 
+fn sort_coordinates(actions: &mut [Position]) {
+    actions.sort_unstable_by_key(|position| (position.row, position.col));
+}
+
+#[cfg(test)]
 fn search_depth(state: &VisibleState) -> u8 {
     if count_empty_cells(&state.board) <= 12 {
         3
     } else {
         2
     }
+}
+
+#[cfg(test)]
+fn choose_at_frozen_depth(state: &VisibleState, hint: &LegalActionHint) -> Action {
+    let BelievedTurn {
+        current_player,
+        mut legal_actions,
+    } = infer_believed_turn(state, hint);
+    sort_coordinates(&mut legal_actions);
+    let result = Search::new(current_player, || false, Some(Table::new()))
+        .best_move(state, &legal_actions, search_depth(state))
+        .expect("unlimited search");
+    action_for(result.map(|(position, _)| position))
 }
 
 fn infer_believed_turn(state: &VisibleState, hint: &LegalActionHint) -> BelievedTurn {
@@ -178,18 +249,29 @@ fn simulate_action(
     match_state
 }
 
-struct Search {
+#[derive(Debug, PartialEq, Eq)]
+struct Deadline;
+
+struct Search<F> {
     root_player: PlayerColor,
+    expired: F,
+    table: Option<Table>,
+    #[cfg(feature = "search-diagnostics")]
+    visits: usize,
     #[cfg(test)]
     stats: search_tests::SearchStats,
     #[cfg(test)]
     coordinate_only: bool,
 }
 
-impl Search {
-    fn new(root_player: PlayerColor) -> Self {
+impl<F: Fn() -> bool> Search<F> {
+    fn new(root_player: PlayerColor, expired: F, table: Option<Table>) -> Self {
         Self {
             root_player,
+            expired,
+            table,
+            #[cfg(feature = "search-diagnostics")]
+            visits: 0,
             #[cfg(test)]
             stats: search_tests::SearchStats::default(),
             #[cfg(test)]
@@ -197,30 +279,67 @@ impl Search {
         }
     }
 
+    fn check_deadline(&self) -> Result<(), Deadline> {
+        if (self.expired)() {
+            Err(Deadline)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn deepen(
+        &mut self,
+        state: &VisibleState,
+        actions: &[Position],
+        fallback: Position,
+        horizon: u8,
+    ) -> (Position, u8) {
+        let mut completed = (fallback, 0);
+        for depth in 1..=horizon {
+            let Ok(Some((position, _))) = self.best_move(state, actions, depth) else {
+                break;
+            };
+            completed = (position, depth);
+        }
+        completed
+    }
+
     fn best_move(
         &mut self,
         state: &VisibleState,
-        mut actions: Vec<Position>,
-    ) -> Option<(Position, i32)> {
-        let mut best_position = *actions.first()?;
-        let depth = search_depth(state);
-        actions.sort_unstable_by_key(|position| (position.row, position.col));
-
+        actions: &[Position],
+        depth: u8,
+    ) -> Result<Option<(Position, i32)>, Deadline> {
+        self.check_deadline()?;
+        let mut best = None;
         let mut best_score = i32::MIN;
-        for position in actions {
+        for &position in actions {
+            self.check_deadline()?;
             let next = simulate_action(state, self.root_player, position);
-            let score = self.alpha_beta(&next, depth - 1, best_score, i32::MAX);
+            let score = self.alpha_beta(&next, depth - 1, best_score, i32::MAX)?;
             // A cutoff can return the incumbent as an upper bound. In
             // coordinate order, only a strict improvement can replace it.
             if score > best_score {
                 best_score = score;
-                best_position = position;
+                best = Some((position, score));
             }
         }
-        Some((best_position, best_score))
+        self.check_deadline()?;
+        Ok(best)
     }
 
-    fn alpha_beta(&mut self, state: &MatchState, depth: u8, mut alpha: i32, mut beta: i32) -> i32 {
+    fn alpha_beta(
+        &mut self,
+        state: &MatchState,
+        depth: u8,
+        alpha: i32,
+        beta: i32,
+    ) -> Result<i32, Deadline> {
+        self.check_deadline()?;
+        #[cfg(feature = "search-diagnostics")]
+        {
+            self.visits += 1;
+        }
         #[cfg(test)]
         {
             self.stats.visits += 1;
@@ -230,31 +349,67 @@ impl Search {
             {
                 self.stats.leaves += 1;
             }
-            return evaluate_state(state, self.root_player);
+            return Ok(evaluate_state(state, self.root_player));
         }
 
         let current_player = state.current_player.expect("current player");
+        let key = self.table.as_ref().map(|_| {
+            #[cfg(test)]
+            {
+                self.stats.keys += 1;
+            }
+            Key::new(state, current_player)
+        });
+        let entry = key.and_then(|key| self.table.as_ref()?.get(key));
+        if let Some(entry) = entry {
+            #[cfg(test)]
+            {
+                self.stats.hits += 1;
+            }
+            if let Some(score) = entry.cutoff(depth, alpha, beta) {
+                #[cfg(test)]
+                {
+                    self.stats.table_cutoffs += 1;
+                }
+                return Ok(score);
+            }
+        }
+        let hint = entry.and_then(|entry| entry.hint);
+        let (score, best_move) =
+            self.search_children(state, current_player, depth, (alpha, beta), hint)?;
+        if let (Some(table), Some(key)) = (&mut self.table, key) {
+            table.store(key, depth, score, (alpha, beta), best_move);
+        }
+        Ok(score)
+    }
+
+    fn search_children(
+        &mut self,
+        state: &MatchState,
+        current_player: PlayerColor,
+        depth: u8,
+        (mut alpha, mut beta): (i32, i32),
+        hint: Option<Position>,
+    ) -> Result<(i32, Option<Position>), Deadline> {
         let mut actions = state.legal_actions_for(current_player);
         if actions.is_empty() {
             let mut passed = state.clone();
             passed
-                .apply_valid_action(&Action {
-                    kind: ActionKind::Pass,
-                    position: None,
-                })
+                .apply_valid_action(&action_for(None))
                 .expect("forced pass");
-            return self.alpha_beta(&passed, depth - 1, alpha, beta);
+            return Ok((self.alpha_beta(&passed, depth - 1, alpha, beta)?, None));
         }
 
         actions.sort_unstable_by_key(|position| {
             let corner = CORNERS.contains(&(position.row.into(), position.col.into()));
             #[cfg(test)]
             let corner = corner && !self.coordinate_only;
-            (!corner, position.row, position.col)
+            (Some(*position) != hint, !corner, position.row, position.col)
         });
 
         let maximizing = current_player == self.root_player;
         let mut best = if maximizing { i32::MIN } else { i32::MAX };
+        let mut best_move = None;
         for position in actions {
             if alpha >= beta {
                 #[cfg(test)]
@@ -262,21 +417,20 @@ impl Search {
                 break;
             }
             let mut next = state.clone();
-            next.apply_valid_action(&Action {
-                kind: ActionKind::Place,
-                position: Some(position),
-            })
-            .expect("legal action");
-            let score = self.alpha_beta(&next, depth - 1, alpha, beta);
+            next.apply_valid_action(&action_for(Some(position)))
+                .expect("legal action");
+            let score = self.alpha_beta(&next, depth - 1, alpha, beta)?;
+            if (maximizing && score > best) || (!maximizing && score < best) {
+                best = score;
+                best_move = Some(position);
+            }
             if maximizing {
-                best = best.max(score);
                 alpha = alpha.max(best);
             } else {
-                best = best.min(score);
                 beta = beta.min(best);
             }
         }
-        best
+        Ok((best, best_move))
     }
 }
 
@@ -357,6 +511,7 @@ fn corner_adjacent_penalty(state: &MatchState, disc: Disc) -> i32 {
     penalty
 }
 
+#[cfg(test)]
 fn count_empty_cells(board: &[Vec<Disc>]) -> usize {
     board
         .iter()
@@ -457,7 +612,7 @@ mod tests {
             legal_actions: match_state_from_visible_state(&state)
                 .legal_actions_for(PlayerColor::Black),
         };
-        let action = choose_action(&state, &hint);
+        let action = choose_at_frozen_depth(&state, &hint);
         assert_eq!(action.kind, ActionKind::Place);
         assert_eq!(action.position, Some(Position { row: 0, col: 0 }));
     }
@@ -496,7 +651,9 @@ mod tests {
         );
 
         assert_eq!(action.kind, ActionKind::Place);
-        assert_eq!(action.position, Some(Position { row: 0, col: 0 }));
+        assert!(
+            legal_actions_for_color(&state, PlayerColor::Black).contains(&action.position.unwrap())
+        );
     }
 
     #[test]
@@ -513,7 +670,9 @@ mod tests {
         );
 
         assert_eq!(action.kind, ActionKind::Place);
-        assert_eq!(action.position, Some(Position { row: 0, col: 0 }));
+        assert!(
+            legal_actions_for_color(&state, PlayerColor::Black).contains(&action.position.unwrap())
+        );
     }
 
     #[test]

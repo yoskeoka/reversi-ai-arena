@@ -11,6 +11,9 @@ path = "src/lib.rs"
 name = "reversi-rust-reference-player"
 path = "src/main.rs"
 
+[features]
+search-diagnostics = []
+
 [dependencies]
 aiarena-protocol = { path = "../../internal/aiarena-protocol" }
 reversi-game = { path = "../../games/reversi" }
