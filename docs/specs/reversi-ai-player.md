@@ -84,6 +84,32 @@ independently of earlier requests. Host scheduling can affect the completed
 depth. Among equally scoring placements, the player selects the smallest row,
 then the smallest column.
 
+### Opt-in root score diagnostics
+
+With `search-diagnostics` enabled, the player searches each believed legal
+placement with a full window and reports one `reversi-search` line on stderr
+per turn. The line includes the turn number, completed depth, search visits,
+stop reason (`horizon`, `deadline`, or `pass`), and `root_scores`. The
+`root_scores` field is a compact JSON array of objects with zero-based
+`row` and `col` and a signed integer `score`. Each believed legal
+placement appears once, ordered by row and then column.
+
+A score is the exact minimax value at the reported depth from the root
+player's perspective, in raw units of the current Arena evaluator. The same
+evaluator applies to terminal leaves. The depth includes the root placement,
+and each subsequent placement or explicit pass uses one ply. Raw scores
+require calibration before use as disc margins or in percentage-based move
+selection.
+
+The depth, score list, and coordinate-first maximum come from the same
+iteration and become available together after its final deadline check. If
+a deeper iteration is interrupted, the player reports the previous completed
+iteration. If the first iteration is interrupted or the player must pass,
+the depth is zero and the array is empty. The normal first-legal or pass
+action is used in those cases. Stdout still carries only JSON-RPC responses.
+The default build uses its ordinary root search and emits no search
+diagnostics.
+
 ## Fixture Ownership
 
 - `players/rust-reference/` owns the WASM module and its sidecar manifest shape.
@@ -103,6 +129,12 @@ then the smallest column.
   - a legal placement is chosen when one or more legal moves exist
   - the heuristic path prefers a clearly stronger move in at least one
     representative board state
+- Root score diagnostics must match exhaustive minimax for every placement
+  on the saved active boards at depth one and the former scheduled depth,
+  plus a bounded deeper sample with both colors, forced-pass descendants,
+  and terminal leaves. Compare lists with and without the transposition
+  table. Controlled clocks must verify that an interrupted iteration
+  cannot replace the last completed list or leak scores into another turn.
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
 

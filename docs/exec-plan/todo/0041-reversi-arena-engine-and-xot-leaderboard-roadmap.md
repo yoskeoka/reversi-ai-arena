@@ -56,9 +56,20 @@ with maximum observed turn wall time of 736.851 ms under the 800 ms sample
 limit and no in-play errors or forfeits. The diagnostic build exceeded the
 former scheduled depth on all 163 placements across the three preliminary
 matches. Plan 0044 and its runtime and replay evidence are available through
-the implementation PR and Git history. The next search plan can assess
-comparable scores across all root moves and whether to pursue exact endgame
-search separately.
+the implementation PR and Git history.
+
+Unit 3a implemented opt-in root scores in plan 0045. Every sampled root
+score agreed with exhaustive minimax at the matched depth, including
+forced-pass descendants and terminal leaves. On the same 18 saved WASI
+inputs, 10 placement roots reached the baseline depth, two lost one ply,
+one lost two plies, and five inputs passed in both builds. Neither build
+fell back to its first legal placement in the live-clock sample. Across
+the corpus, cumulative visits through depth four increased from 4,174 to
+6,832. One self-play match per build and ruleset yielded 338 accepted
+actions in total with no in-play runner failures. The scored build's
+maximum observed turn wall time was 704.554 ms. The experiment measures
+scoring cost with the frozen evaluator. See the implementation PR and Git
+history for the per-input measurements and runtime evidence.
 
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
@@ -66,7 +77,7 @@ search separately.
 | 1 | `reversi-ai-arena` | Define an AI-facing board adapter and differential correctness corpus between Arena rules and the selected Adventure source behavior. | Legal moves, pass handling, terminal detection, and score conversion agree on the bounded corpus before search changes are measured. |
 | 2 | `reversi-ai-arena` | Port a first search improvement with the current evaluator held fixed, beginning with alpha-beta/Negascout-compatible pruning and explicit move ordering. | Same-position output and completed-depth evidence, plus WASI time/memory measurements under the registered runtime budget. |
 | 3 | `reversi-ai-arena` | Add iterative deepening and a transposition table as a separately reviewable step; assess the exact endgame solver in its own follow-up if its resource profile warrants it. | Legal fallback at the soft deadline, deterministic choices at a given completed depth, table lifecycle correctness, and target-runtime bounds. Exact search is not assumed to fit merely because native results did. |
-| 3a | `reversi-ai-arena` | [Measure comparable root-move scores](0045-reversi-arena-engine-and-xot-leaderboard-root-scores.md) in an opt-in diagnostic build with the current evaluator. | A complete score list agrees with exhaustive minimax at the reported depth, with measured WASI depth and resource costs. |
+| 3a | `reversi-ai-arena` | Completed in plan 0045. Measure comparable root-move scores in an opt-in diagnostic build with the current evaluator. | Exhaustive score agreement, complete-iteration publication, and the matched WASI cost comparison recorded above. |
 | 4 | `reversi-ai-arena` | Adapt selected StrategicEvaluator features and score normalization after the search API can return comparable root-move scores. Keep feature implementation, profile values, and adoption evidence distinct. | Feature-level fixtures plus independent match results against the frozen Arena baseline. No automatic adoption from source weights or ablation direction alone. |
 | 5 | `reversi-ai-arena` | Add reproducible near-best move selection for submitted bots. Use a side-to-move score in a common `[-64,+64]` final-score scale and retain a candidate when `best - candidate <= max(1, 0.10 * abs(best))`, subject to the scoring contract finalized in the child plan. | Same completed-depth score set for every legal root move, recorded selected move/seed, and a seeded rule applied symmetrically to both seats. |
 | 6 | `ai-arena` with `reversi-ai-arena` as game owner | Operate separate Standard and XOT Large competitions. Reuse the existing XOT Large artifact/ruleset and platform ruleset-scoped ranking; define how recurring match batches are created and whether the requested second leaderboard is operator-facing or public. | Each competition has one fixed ruleset, separate ranking scope, documented bot roster and match-generation policy, and no per-match ruleset switching. |
