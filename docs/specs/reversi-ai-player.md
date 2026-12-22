@@ -66,14 +66,18 @@ non-trivial move selection logic that combines:
 
 The game master gives the player 1,000 ms to respond. The player starts a
 700 ms monotonic search budget at turn dispatch before decoding the typed
-parameters. It searches from depth one up to twice the number of empty squares
-plus two plies. Each placement or explicit pass uses one ply. A finished game
-is evaluated immediately.
+parameters.
+
+Search starts at depth one and goes up to twice the number of empty squares
+plus two plies. Each placement or explicit pass uses one ply. The player
+evaluates a finished game immediately.
 
 The player returns the result of its deepest completed iteration. An iteration
-must finish before the soft deadline to supply a result. If no iteration
-finishes, the player places at the smallest legal row and column. When the
-believed legal set is empty, the player returns a pass without searching.
+must finish before the soft deadline to supply a result.
+
+If no iteration finishes, the player places at the smallest legal row and
+column. When the believed legal set is empty, the player returns a pass
+without searching.
 
 At a given completed depth, the same turn input returns the same action
 independently of earlier requests. Host scheduling can affect the completed
