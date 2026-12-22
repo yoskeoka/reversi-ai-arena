@@ -363,7 +363,9 @@ fn completed_depths_match_the_oracle_with_and_without_the_table() {
 fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
     use std::cell::Cell;
 
-    let state = MatchState::new_standard();
+    let (_, state) = saved_states()
+        .find(|(id, _)| id == "midgame-asymmetric")
+        .unwrap();
     let root = state.current_player.unwrap();
     let visible = state.visible_state_for(root);
     let hint = LegalActionHint {
@@ -372,15 +374,18 @@ fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
     let mut actions = visible.legal_actions.clone();
     sort_coordinates(&mut actions);
     let fallback = actions[0];
-    let expected = reference_move(&visible, root, &actions, 1).unwrap().0;
+    let expected = reference_move(&visible, root, &actions, 2).unwrap().0;
+    let next_winner = reference_move(&visible, root, &actions, 3).unwrap().0;
+    assert_ne!(expected, fallback);
+    assert_ne!(expected, next_winner);
+    assert_ne!(fallback, next_winner);
     assert_eq!(
         choose_action_with_clock(&visible, &hint, || true),
         action_for(Some(fallback))
     );
 
-    // Depth one checks at iteration entry, before each move, at each leaf,
-    // and again before publishing. Measure depth two's check trace with the
-    // same table already warmed by depth one.
+    // Count the checks with the same table warmed by both completed depths.
+    // The last check is at publication, after the final root child returns.
     let checks = Cell::new(0);
     let clock = || {
         checks.set(checks.get() + 1);
@@ -389,15 +394,24 @@ fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
     let mut search = Search::new(root, clock, Some(Table::new()));
     search.best_move(&visible, &actions, 1).unwrap();
     let after_one = checks.get();
-    search.best_move(&visible, &actions, 2).unwrap();
+    assert_eq!(
+        search.best_move(&visible, &actions, 2).unwrap().unwrap().0,
+        expected
+    );
+    let after_two = checks.get();
+    assert_eq!(
+        search.best_move(&visible, &actions, 3).unwrap().unwrap().0,
+        next_winner
+    );
     let before_publish = checks.get() - 1;
 
     let final_child = simulate_action(&visible, root, *actions.last().unwrap());
     let key = Key::new(&final_child, final_child.current_player.unwrap());
+    assert_eq!(search.table.as_ref().unwrap().get(key).unwrap().depth, 2);
     for stop in [
         0,
         after_one - 1,
-        after_one,
+        after_two,
         before_publish - 1,
         before_publish,
     ] {
@@ -411,15 +425,22 @@ fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
         let expected = if stop < after_one {
             (fallback, 0)
         } else {
-            (expected, 1)
+            (expected, 2)
         };
         assert_eq!(
-            search.deepen(&visible, &actions, fallback, 2),
+            search.deepen(&visible, &actions, fallback, 3),
             expected,
             "stop {stop}"
         );
         if stop == before_publish - 1 {
-            assert!(search.table.as_ref().unwrap().get(key).is_none());
+            assert!(
+                search
+                    .table
+                    .as_ref()
+                    .unwrap()
+                    .get(key)
+                    .is_none_or(|entry| entry.depth < 2)
+            );
         }
     }
 
