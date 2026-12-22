@@ -54,6 +54,24 @@ run_match() {
 for ruleset in standard standard-xot-large standard-xot-small; do
     run_match --match-id "${ruleset}" --ruleset "${ruleset}" --rng-seed reversi-release
     match_dir="${verification_dir}/${ruleset}"
+    for player_id in black white; do
+        if ! jq -es --arg player_id "${player_id}" '
+            [
+                .[]
+                | select(.player_id == $player_id)
+                | .kind
+                | select(
+                    . == "game_over_sent" or
+                    . == "session_shutdown_completed" or
+                    . == "session_shutdown_failed"
+                )
+            ] == ["game_over_sent", "session_shutdown_completed"]
+        ' "${match_dir}/structured-log.ndjson" >/dev/null; then
+            echo "${ruleset}: ${player_id} did not acknowledge game_over and close cleanly" >&2
+            exit 1
+        fi
+        echo "${ruleset}: ${player_id} acknowledged game_over and closed cleanly"
+    done
     jq -e --arg ruleset "${ruleset}" \
         '.status == "completed" and .ruleset_version == $ruleset' \
         "${match_dir}/result-summary.json" "${match_dir}/exported-snapshot.json" >/dev/null

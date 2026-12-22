@@ -30,9 +30,13 @@ WASI runner path. The native local-subprocess game-master manifest overlay is
 development-only and cannot satisfy release or staging acceptance.
 
 The bundle runner invocation uses the game ZIP once and the exact AI ZIP for
-two separately named players. A fresh run selects one of the three rulesets with `--ruleset`. Its
-`result-summary.json` and `exported-snapshot.json` must both report
-`completed`. Resume selects the ruleset recorded in the snapshot.
+two separately named players. A fresh run selects one of the three rulesets
+with `--ruleset`. Its `result-summary.json` and `exported-snapshot.json` must
+both report `completed`. Each WASI seat must reply to `game_over` and close
+cleanly. For each seat, the structured log must record exactly one
+`game_over_sent` followed by exactly one `session_shutdown_completed`, with
+no `session_shutdown_failed` events. Resume selects the ruleset recorded in
+the snapshot.
 
 The v0.3.0 CLI bundle wrapper omits the optional public replay RPC. The
 operator registration and worker test verifies the published replay.

@@ -124,7 +124,7 @@ pub type ReversiExportedSnapshot = gm::ExportedSnapshot<PublicState, Action>;
 pub type ReversiPlayerInitParams = player::InitParams<InitState>;
 pub type ReversiPlayerTurnParams = player::TurnParams<VisibleState, LegalActionHint>;
 pub type ReversiPlayerTurnResult = player::TurnResult<Action>;
-pub type ReversiPlayerGameOverParams = player::GameOverParams<VisibleState, GameSummary>;
+pub type ReversiPlayerGameOverParams = player::GameOverParams<VisibleState, gm::MatchResult>;
 
 pub use kifu::{Transcript, TranscriptEntry, load_artifact_transcript};
 

@@ -799,11 +799,61 @@ mod tests {
     }
 
     #[test]
-    fn init_and_game_over_responses_keep_request_id() {
+    fn init_response_keeps_request_id() {
         let init = init_ready_response("init-1").expect("init");
         match_response_id("init-1", &init).expect("id");
-        let game_over = game_over_ack_response("over-1").expect("game_over");
-        match_response_id("over-1", &game_over).expect("id");
+    }
+
+    #[test]
+    fn game_over_decodes_runner_summary_and_acknowledges_request() {
+        use serde_json::json;
+
+        let mut params = json!({
+            "match_id": "m1",
+            "final_visible_state": {
+                "turn": 60,
+                "board": vec![vec!["black"; 8]; 8],
+                "current_player": null,
+                "legal_actions": [],
+                "scores": {"black": 64, "white": 0}
+            },
+            "summary": {
+                "placements": [
+                    {"player_id": "black", "place": 1},
+                    {"player_id": "white", "place": 2}
+                ]
+            },
+            "shutdown_after_ms": 1000
+        });
+        let request = Request::new("game-over", METHOD_GAME_OVER, &params).expect("request");
+        let decoded = decode_game_over_request(&request).expect("decode game_over");
+        assert_eq!(decoded.match_id, "m1");
+        assert_eq!(decoded.shutdown_after_ms, 1000);
+        assert_eq!(decoded.final_visible_state.turn, 60);
+        assert_eq!(decoded.final_visible_state.current_player, None);
+        assert_eq!(
+            decoded.final_visible_state.scores,
+            ScoreSummary {
+                black: 64,
+                white: 0
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&decoded.summary).expect("serialize summary"),
+            params["summary"]
+        );
+
+        let request_id = request.id.as_deref().expect("request ID");
+        let response = game_over_ack_response(request_id).expect("game_over response");
+        match_response_id(request_id, &response).expect("matching ID");
+        assert_eq!(response.result, Some(json!({"ack": true})));
+
+        params["summary"]["placements"][0]["place"] = json!("first");
+        let malformed = Request::new("game-over", METHOD_GAME_OVER, &params).expect("request");
+        assert!(matches!(
+            decode_game_over_request(&malformed),
+            Err(aiarena_protocol::DecodeError::MalformedPayload(_))
+        ));
     }
 
     #[test]
