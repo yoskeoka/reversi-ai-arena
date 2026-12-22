@@ -216,6 +216,79 @@ fn alpha_beta_matches_exhaustive_search_on_saved_boards() {
     assert!(totals[1].oracle.early_leaves > 0);
 }
 
+#[test]
+fn strategic_scores_match_pinned_adventure_on_saved_and_replayed_boards() {
+    let fixture: Value = serde_json::from_str(include_str!("../tests/data/strategic-scores.json"))
+        .expect("Strategic score corpus");
+    let cases = fixture["cases"].as_array().expect("Strategic score cases");
+    let check = |id: &str, state: &MatchState| {
+        let case = cases.iter().find(|case| case["id"] == id).expect(id);
+        let masks: [String; 2] = serde_json::from_value(case["masks"].clone()).expect("masks");
+        let [black, white] = masks.map(|mask| u64::from_str_radix(&mask, 16).expect("board mask"));
+        assert_eq!(
+            board::Board::from_array(&state.board),
+            board::Board::from_masks(black, white).expect("disjoint masks"),
+            "{id}: fixture board"
+        );
+        let scores: [i32; 2] = serde_json::from_value(case["scores"].clone()).expect("scores");
+        for (color, score) in [PlayerColor::Black, PlayerColor::White]
+            .into_iter()
+            .zip(scores)
+        {
+            assert_eq!(evaluate_state(state, color), score, "{id}: {color:?}");
+        }
+    };
+
+    let mut checked = 0;
+    for (id, state) in saved_states() {
+        check(&id, &state);
+        checked += 1;
+    }
+
+    let mut state = MatchState::new_standard();
+    let mut occupied = 4;
+    let mut passes = 0;
+    for step in fixture["standard_first_legal_trace"]
+        .as_array()
+        .expect("legal trace")
+    {
+        let [file, rank] = *step.as_str().expect("action").as_bytes() else {
+            panic!("expected a two-character action");
+        };
+        let action = if [file, rank] == *b"--" {
+            passes += 1;
+            check(
+                &format!("standard-first-legal-forced-pass-{passes}"),
+                &state,
+            );
+            checked += 1;
+            action_for(None)
+        } else {
+            if occupied == 4
+                || (8..=59).contains(&occupied) && occupied % 5 >= 3
+                || (50..=51).contains(&occupied)
+            {
+                check(
+                    &format!("standard-first-legal-occupied-{occupied:02}"),
+                    &state,
+                );
+                checked += 1;
+            }
+            occupied += 1;
+            action_for(Some(Position {
+                row: rank - b'1',
+                col: file - b'a',
+            }))
+        };
+        state
+            .apply_valid_action(&action)
+            .expect("legal trace action");
+    }
+    assert!(state.completed);
+    check("standard-first-legal-terminal", &state);
+    assert_eq!(checked + 1, cases.len());
+}
+
 fn saved_states() -> impl Iterator<Item = (String, MatchState)> {
     let corpus: Vec<Value> =
         serde_json::from_str(include_str!("../tests/data/board-cases.json")).expect("board corpus");
@@ -254,7 +327,8 @@ fn later_root_cutoff_equal_to_incumbent_does_not_replace_it() {
     let d6_score = oracle.minimax(&simulate_action(&visible, root, d6), depth - 1, root);
     let g6_state = simulate_action(&visible, root, g6);
     let g6_score = oracle.minimax(&g6_state, depth - 1, root);
-    assert_eq!((c6_score, d6_score, g6_score), (-1, -1, -29));
+    // Full-window scores from the pinned Adventure evaluator at both plies.
+    assert_eq!((c6_score, d6_score, g6_score), (15, 15, -5));
 
     let mut search = Search::new(root, || false, None);
     assert_eq!(
@@ -275,7 +349,7 @@ fn later_root_cutoff_equal_to_incumbent_does_not_replace_it() {
         let mut scored = Search::new(root, || false, Some(Table::new()));
         assert_eq!(
             scored.alpha_beta(&g6_state, depth - 1, c6_score, i32::MAX),
-            Ok(-1)
+            Ok(c6_score)
         );
         let result = scored
             .score_root(&visible, &visible.legal_actions, c6, depth)
@@ -290,7 +364,7 @@ fn later_root_cutoff_equal_to_incumbent_does_not_replace_it() {
             })
             .collect();
         assert_eq!(result.root_scores, expected);
-        assert_eq!(result.root_scores.last(), Some(&(g6, -29)));
+        assert_eq!(result.root_scores.last(), Some(&(g6, g6_score)));
     }
     check_root(
         &case.id,

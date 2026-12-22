@@ -1,4 +1,4 @@
-//! Rust reference-player protocol helpers and heuristic move selection.
+//! Rust reference-player protocol helpers and Strategic move selection.
 
 use std::time::{Duration, Instant};
 
@@ -12,21 +12,12 @@ use reversi_game::{
     ReversiPlayerTurnResult, VisibleState, engine::BOARD_SIZE, engine::MatchState,
 };
 
+mod board;
+mod strategic;
 mod transposition;
 use transposition::{Key, Table};
 
-type BoardCoordinate = (usize, usize);
-type CornerAdjacency = (BoardCoordinate, &'static [BoardCoordinate]);
-
 const CORNERS: &[(usize, usize)] = &[(0, 0), (0, 7), (7, 0), (7, 7)];
-const CORNER_ADJACENT: &[CornerAdjacency] = &[
-    ((0, 0), &[(0, 1), (1, 0), (1, 1)]),
-    ((0, 7), &[(0, 6), (1, 7), (1, 6)]),
-    ((7, 0), &[(6, 0), (7, 1), (6, 1)]),
-    ((7, 7), &[(6, 7), (7, 6), (6, 6)]),
-];
-const EDGE_START: usize = 1;
-const EDGE_END: usize = BOARD_SIZE - 1;
 
 #[derive(Debug, Clone)]
 struct BelievedTurn {
@@ -558,80 +549,7 @@ impl<F: Fn() -> bool> Search<F> {
 }
 
 fn evaluate_state(state: &MatchState, root_player: PlayerColor) -> i32 {
-    let opponent = root_player.opponent();
-    let own_disc = root_player.disc();
-    let opponent_disc = opponent.disc();
-
-    let corner_diff = count_corners(state, own_disc) - count_corners(state, opponent_disc);
-    let mobility_diff = state.legal_actions_for(root_player).len() as i32
-        - state.legal_actions_for(opponent).len() as i32;
-    let edge_diff = count_edges(state, own_disc) - count_edges(state, opponent_disc);
-    let disc_diff = count_discs(state, own_disc) - count_discs(state, opponent_disc);
-    let corner_risk =
-        corner_adjacent_penalty(state, own_disc) - corner_adjacent_penalty(state, opponent_disc);
-    let parity = if count_empty_on_state(state).is_multiple_of(2) {
-        -1
-    } else {
-        1
-    };
-    let endgame_weight = if count_empty_on_state(state) <= 10 {
-        3
-    } else {
-        1
-    };
-
-    corner_diff * 100 + mobility_diff * 15 + edge_diff * 8 + disc_diff * endgame_weight
-        - corner_risk * 12
-        + parity * 4
-}
-
-fn count_corners(state: &MatchState, disc: Disc) -> i32 {
-    CORNERS
-        .iter()
-        .filter(|&&(row, col)| state.board[row][col] == disc)
-        .count() as i32
-}
-
-fn count_edges(state: &MatchState, disc: Disc) -> i32 {
-    let mut count = 0i32;
-    for index in EDGE_START..EDGE_END {
-        if state.board[0][index] == disc {
-            count += 1;
-        }
-        if state.board[BOARD_SIZE - 1][index] == disc {
-            count += 1;
-        }
-        if state.board[index][0] == disc {
-            count += 1;
-        }
-        if state.board[index][BOARD_SIZE - 1] == disc {
-            count += 1;
-        }
-    }
-    count
-}
-
-fn count_discs(state: &MatchState, disc: Disc) -> i32 {
-    state
-        .board
-        .iter()
-        .flatten()
-        .filter(|candidate| **candidate == disc)
-        .count() as i32
-}
-
-fn corner_adjacent_penalty(state: &MatchState, disc: Disc) -> i32 {
-    let mut penalty = 0i32;
-    for &((corner_row, corner_col), adjacent) in CORNER_ADJACENT {
-        if state.board[corner_row][corner_col] != Disc::Empty {
-            continue;
-        }
-        penalty += adjacent
-            .iter()
-            .filter(|&&(row, col)| state.board[row][col] == disc)
-            .count() as i32;
-    }
-    penalty
+    strategic::evaluate(&board::Board::from_array(&state.board), root_player)
 }
 
 #[cfg(test)]
@@ -861,9 +779,6 @@ mod tests {
         }
     }
 }
-
-#[cfg(test)]
-mod board;
 
 #[cfg(test)]
 mod search_tests;
