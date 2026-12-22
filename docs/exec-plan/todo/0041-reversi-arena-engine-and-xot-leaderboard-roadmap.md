@@ -21,7 +21,7 @@ The migration is adaptation work: both implementations share Reversi ancestry, b
 | Area | `reversi-ai-arena` | `reversi-adventure` | Migration status and implication |
 | --- | --- | --- | --- |
 | Rules and board | The game master uses `MatchState` and an 8×8 array in `games/reversi/src/engine.rs`. It owns legal actions, forced passes, and terminal rules. | The AI engine uses a bitboard representation and its own move-generation/search types. | Keep the Arena game-master contract authoritative. First define and verify an AI-side board adapter; do not replace game-master rules as part of an AI port. |
-| Search | `players/rust-reference/src/lib.rs::choose_action` uses fixed-root alpha-beta at depth 2, or depth 3 at 12 or fewer empty squares. It searches corners first inside the tree and breaks ties by row then column at the root. | `rust/reversi-ai/src/search/` has Negascout, iterative deepening, transposition tables, successor-aware move ordering, and a separate exact endgame solver. | Search has the clearest near-term porting opportunity, but the mechanisms should be introduced in independently measurable steps under WASI time and memory limits. |
+| Search | `players/rust-reference/src/lib.rs::choose_action` uses fixed-root alpha-beta with iterative deepening, a 700 ms soft deadline, and a per-turn transposition table. It orders internal moves by cached hint and corner preference and breaks score ties by row then column at the root. | `rust/reversi-ai/src/search/` has Negascout, iterative deepening, transposition tables, successor-aware move ordering, and a separate exact endgame solver. | Search has the clearest near-term porting opportunity, but the mechanisms should be introduced in independently measurable steps under WASI time and memory limits. |
 | Evaluation | The Arena bot has its own shallow positional evaluator in `evaluate_state`. | `StrategicEvaluator` supports the v2 profile with 24 features across 12 five-move intervals. | The feature implementation is available, but a feature or weight is not evidence of stronger play. Map score perspective and scale before reusing it. Keep profile import and strength adoption as separate decisions. |
 | Strategic evidence | There is no Arena match evidence establishing the current bot as a useful strength baseline. | The source repository has phase-specific ablations and feature trials. The 0073 ablation includes both harmful and potentially helpful removals; follow-up trials 0075–0077 do not establish a general strength gain. Earlier full-profile screening was inconclusive. | Treat the source as an implementation and experiment reference. Select feature hypotheses from the recorded evidence, then judge Arena candidates in independent matches. |
 | Search performance evidence | WASM execution limits are part of the game artifact contract. | The accepted search series reduced host wall time by 59.2% for heuristic depth 12 and 79.1% for exact 16-empty workloads, with all 80 paired results matching on outcome, score, principal variation, depth, and exactness. CPU time and peak RSS were not measured. | Strong evidence for a semantics-preserving source optimization, but not a WASM speed or memory guarantee. Re-measure after each adapted step in the Arena target runtime. |
@@ -48,8 +48,17 @@ All nine WASI match pairs agreed on the opening, full action sequence, final
 board, scores, and result. Both builds completed every decision under the
 1,000 ms deadline and 64-page WASI cap. The shared post-match notification
 failure is tracked in `docs/issues/0004-reference-player-game-over-summary.md`.
-Unit 3 is the next search step, detailed in
-[plan 0044](0044-reversi-arena-engine-and-xot-leaderboard-iterative-deepening-tt.md).
+Unit 3 added iterative deepening and a per-turn 2,048-slot table. At matched
+depths, the saved-board searches agreed on exact scores and actions with the
+exhaustive oracle. A pinned-runner sample of nine baseline and nine candidate
+matches shared the same starts. The candidate returned 501 accepted actions,
+with maximum observed turn wall time of 736.851 ms under the 800 ms sample
+limit and no in-play errors or forfeits. The diagnostic build exceeded the
+former scheduled depth on all 163 placements across the three preliminary
+matches. Plan 0044 and its runtime and replay evidence are available through
+the implementation PR and Git history. The next search plan can assess
+comparable scores across all root moves and whether to pursue exact endgame
+search separately.
 
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |

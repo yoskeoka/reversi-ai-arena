@@ -1,11 +1,14 @@
-use std::io::{self, BufReader};
+use std::{
+    io::{self, BufReader},
+    time::Instant,
+};
 
 use aiarena_protocol::{
     Decoder, Encoder,
     player::{METHOD_GAME_OVER, METHOD_INIT, METHOD_TURN},
 };
 use reversi_rust_reference_player::{
-    choose_action, decode_game_over_request, decode_init_request, decode_turn_request,
+    choose_action_since, decode_game_over_request, decode_init_request, decode_turn_request,
     game_over_ack_response, init_ready_response, turn_action_response,
 };
 
@@ -41,9 +44,11 @@ fn run() -> Result<(), String> {
                     .map_err(|err| format!("write init response: {err}"))?;
             }
             METHOD_TURN => {
+                let started = Instant::now();
                 let params = decode_turn_request(&request)
                     .map_err(|err| format!("decode turn request: {err}"))?;
-                let action = choose_action(&params.visible_state, &params.legal_action_hint);
+                let action =
+                    choose_action_since(&params.visible_state, &params.legal_action_hint, started);
                 let response = turn_action_response(&request_id, action)
                     .map_err(|err| format!("encode turn response: {err}"))?;
                 encoder

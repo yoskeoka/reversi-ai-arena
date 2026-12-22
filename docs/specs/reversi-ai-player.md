@@ -64,13 +64,25 @@ non-trivial move selection logic that combines:
 - mobility pressure on the opponent
 - edge and disc-balance heuristics as tie-break support
 
-The player searches two plies when more than 12 squares are empty and three
-plies when 12 or fewer are empty. Each simulated placement or explicit pass
-uses one ply.
+The game master gives the player 1,000 ms to respond. The player starts a
+700 ms monotonic search budget at turn dispatch before decoding the typed
+parameters.
 
-A finished game is evaluated immediately. Among equally
-best-scoring placements, the player selects the smallest row, then the
-smallest column.
+Search starts at depth one and goes up to twice the number of empty squares
+plus two plies. Each placement or explicit pass uses one ply. The player
+evaluates a finished game immediately.
+
+The player returns the result of its deepest completed iteration. An iteration
+must finish before the soft deadline to supply a result.
+
+If no iteration finishes, the player places at the smallest legal row and
+column. When the believed legal set is empty, the player returns a pass
+without searching.
+
+At a given completed depth, the same turn input returns the same action
+independently of earlier requests. Host scheduling can affect the completed
+depth. Among equally scoring placements, the player selects the smallest row,
+then the smallest column.
 
 ## Fixture Ownership
 
@@ -120,9 +132,10 @@ full boards, draws, and wipeouts.
 - Scores count discs on the board. For each side, the signed score is its
   count minus the other side's count. These counts also decide the result
   of a normal game. When play ends, no side can act.
-- The test calls the player more than once for each active board. Each
-  call uses matching state and hints and must yield the same move or pass
-  as the pinned Arena player.
+- The test uses matching state and hints for each active board. With search
+  depth fixed at the former two- or three-ply schedule, the player must
+  match the pinned Arena move or pass. Controlled-clock search tests verify
+  repeatability at the same completed depth and both deadline fallbacks.
 
 The adapter and saved boards are compiled only for tests. The player builds
 and tests run with the files in this repository.

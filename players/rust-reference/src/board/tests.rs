@@ -4,7 +4,7 @@ use reversi_game::{LegalActionHint, engine::MatchState, opening::initial_state};
 use serde_json::Value;
 
 use super::*;
-use crate::choose_action;
+use crate::choose_at_frozen_depth;
 
 const COLORS: [PlayerColor; 2] = [PlayerColor::Black, PlayerColor::White];
 const PASS: Action = Action {
@@ -466,7 +466,7 @@ fn frozen_board_differential() {
             let expected = frozen_action.expect("active root has a player action");
             for _ in 0..2 {
                 check(
-                    choose_action(&visible, &hint),
+                    choose_at_frozen_depth(&visible, &hint),
                     expected.clone(),
                     &context,
                     "Arena base player action",
