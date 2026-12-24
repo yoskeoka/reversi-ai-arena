@@ -24,6 +24,18 @@ consumer of the Reversi game and protocol crates while shipping through the
 - Official delivery is the immutable `rust-reference-ai.wasm` bundle module;
   its technical `ai_id` is independent of a user-visible bot name.
 
+## Match Completion Contract
+
+- A `game_over` request carries `match_id`, `final_visible_state`,
+  `summary`, and `shutdown_after_ms`.
+- `final_visible_state` uses the Reversi visible-state type, including disc
+  counts in `scores`. The runner forwards the game master's `current_result`
+  as `summary`, with a `placements` array of `player_id` and integer `place`
+  entries.
+- For a valid request, the player replies with the same JSON-RPC ID and
+  `result: {"ack":true}`. Malformed payloads follow the existing transport
+  decode failure handling.
+
 ## Turn Contract
 
 - `legal_action_hint.legal_actions` is the authoritative player-side move set.
@@ -129,6 +141,8 @@ diagnostics.
   - a legal placement is chosen when one or more legal moves exist
   - the heuristic path prefers a clearly stronger move in at least one
     representative board state
+- Player protocol tests must decode the runner's terminal payload, verify the
+  acknowledgement and its request ID, and reject a malformed summary.
 - Root score diagnostics must match exhaustive minimax for every placement
   on the saved active boards at depth one and the former scheduled depth,
   plus a bounded deeper sample with both colors, forced-pass descendants,

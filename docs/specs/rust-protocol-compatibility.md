@@ -23,8 +23,7 @@ package for game masters, but no official Rust package yet.
 - Platform-internal Go packages are reference material only. Their package
   boundaries must not be recreated as Rust dependencies in this repository.
 - Game-specific payload shapes belong in this repository because Reversi owns
-  its visible state, legal-action hints, actions, public snapshots, and result
-  summaries.
+  its visible state, legal-action hints, actions, and public snapshots.
 
 ## Shared Crate Surface
 
@@ -85,6 +84,11 @@ for:
   - `runtime.kind`
   - runtime-specific launch fields
 
+The player `game_over` request uses the platform `MatchResult` from
+`current_result` as its summary. Its `placements` contain player IDs and
+integer places. The Reversi request specializes `final_visible_state` with
+the Reversi visible-state DTO.
+
 `protocol.transport` is fixed to `stdio-jsonrpc-ndjson` for the current phase.
 
 ## Reversi DTO Ownership
@@ -97,7 +101,6 @@ and the Rust player consume:
 - legal-action-hint payload
 - action payload
 - public-state payload
-- game-summary payload
 
 Those DTOs must be used through shared transport types instead of duplicated
 copies under `games/reversi/` and `players/`.
