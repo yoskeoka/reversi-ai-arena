@@ -22,7 +22,7 @@ Both implementations share Reversi ancestry and have different board representat
 | --- | --- | --- | --- |
 | Rules and board | The game master uses `MatchState` and an 8×8 array in `games/reversi/src/engine.rs`. It owns legal actions, forced passes, and terminal rules. | The AI engine uses a bitboard representation and its own move-generation/search types. | Keep the Arena game-master contract authoritative. First define and verify an AI-side board adapter; do not replace game-master rules as part of an AI port. |
 | Search | `players/rust-reference/src/lib.rs::choose_action` uses fixed-root alpha-beta with iterative deepening, a 700 ms soft deadline, and a per-turn transposition table. It orders internal moves by cached hint and corner preference and breaks score ties by row then column at the root. | `rust/reversi-ai/src/search/` has Negascout, iterative deepening, transposition tables, successor-aware move ordering, and a separate exact endgame solver. | Search has the clearest near-term porting opportunity, but the mechanisms should be introduced in independently measurable steps under WASI time and memory limits. |
-| Evaluation | The Arena reference player scores leaves with Adventure’s pinned default Strategic board evaluator and bundled v2 profile. | `StrategicEvaluator` supports the v2 profile with 24 features across 12 five-move intervals. | Plan 0047 verified exact score parity and Arena WASI limits. The raw score still needs final-disc-margin calibration for near-best selection. |
+| Evaluation | The Arena reference player scores leaves with Adventure’s pinned default Strategic board evaluator and bundled v2 profile. | `StrategicEvaluator` supports the v2 profile with 24 features across 12 five-move intervals. | Plan 0047 verified exact score parity and Arena WASI limits. Unit 5 uses the latest completed raw Strategic score for each candidate. |
 | Strategic evidence | There is no Arena match evidence establishing the current bot as a useful strength baseline. | The source repository has phase-specific ablations and feature trials. The 0073 ablation includes both harmful and potentially helpful removals; follow-up trials 0075–0077 do not establish a general strength gain. Earlier full-profile screening was inconclusive. | Use the Adventure default evaluation as the Arena reference implementation. Independent matches are needed for any claim about a gain in Arena playing strength. |
 | Search performance evidence | WASM execution limits are part of the game artifact contract. | The accepted search series reduced host wall time by 59.2% for heuristic depth 12 and 79.1% for exact 16-empty workloads, with all 80 paired results matching on outcome, score, principal variation, depth, and exactness. CPU time and peak RSS were not measured. | Strong evidence for a semantics-preserving source optimization, but not a WASM speed or memory guarantee. Re-measure after each adapted step in the Arena target runtime. |
 | Rulesets | `Ruleset::ALL` and both game/AI manifests already include `standard-xot-large` and `standard-xot-small`. | XOT source data and selection work exist in Adventure. | XOT Large game support is already present. The remaining request is a separate fixed competition/ranking scope and an operational way to keep it populated, not a new ruleset implementation. |
@@ -86,8 +86,7 @@ All six matches completed without in-play errors or forfeits. The
 post-match acknowledgement decode failure reproduced and remains tracked in
 `docs/issues/0004-reference-player-game-over-summary.md`. Strategic won all
 six runtime smoke games on the fixed seed. Playing strength still requires
-independent evidence across more starts. Raw Strategic scores still need
-final-disc-margin calibration before they can set a near-best threshold.
+independent evidence across more starts.
 
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
@@ -97,23 +96,20 @@ final-disc-margin calibration before they can set a near-best threshold.
 | 3 | `reversi-ai-arena` | Add iterative deepening and a transposition table as a separately reviewable step; assess the exact endgame solver in its own follow-up if its resource profile warrants it. | Legal fallback at the soft deadline, deterministic choices at a given completed depth, table lifecycle correctness, and target-runtime bounds. Exact search is not assumed to fit merely because native results did. |
 | 3a | `reversi-ai-arena` | Completed in plan 0045. Measure comparable root-move scores in an opt-in diagnostic build with the former Arena evaluator. | Exhaustive score agreement, complete-iteration publication, and the matched WASI cost comparison recorded above. |
 | 4a | `reversi-ai-arena` | Completed in plan 0047. Adventure’s default Strategic board evaluator and profile are the Arena reference player default. | Exact score parity with the pinned Adventure source and accepted WASI decisions within the Arena runtime limits. |
-| 4b | `reversi-ai-arena` | Define and validate the mapping from depth-limited root scores to a common signed final-disc-margin scale before Unit 5. Base the calibration plan on the evaluator and continuation policy it will assess. | Out-of-sample calibration against defined final margins and evidence of how the mapping changes near-best eligibility. |
-| 5 | `reversi-ai-arena` | Add reproducible near-best move selection for submitted bots. Use a side-to-move score in a common `[-64,+64]` final-score scale and retain a candidate when `best - candidate <= max(1, 0.10 * abs(best))`, subject to the scoring contract finalized in the child plan. | Same completed-depth score set for every legal root move, recorded selected move/seed, and a seeded rule applied symmetrically to both seats. |
+| 5 | `reversi-ai-arena` | [Plan 0048](0048-reversi-arena-engine-and-xot-leaderboard-near-best.md) adds seeded selection to the reference player using each candidate’s latest completed raw Strategic score. | A reproducible draw among scored legal placements within 10% of the best available score, with per-candidate depth and accepted WASI decisions within the Arena runtime limits. |
 | 6 | `ai-arena` with `reversi-ai-arena` as game owner | Operate separate Standard and XOT Large competitions. Reuse the existing XOT Large artifact/ruleset and platform ruleset-scoped ranking; define how recurring match batches are created and whether the requested second leaderboard is operator-facing or public. | Each competition has one fixed ruleset, separate ranking scope, documented bot roster and match-generation policy, and no per-match ruleset switching. |
 | 7 | `reversi-ai-arena` and `ai-arena` | Connect the viewer to the public in-progress state polling contract and demonstrate it with generated matches after the fixture and polling contracts are ready. | Browser-visible turn progression from public exported state, terminal stop behavior, and a bounded polling/load record. This does not imply an event stream. |
 
-## Near-best selection contract to refine
+## Near-best selection
 
-The requested tolerance is represented here as a score gap: a legal move is eligible when its side-to-move score is within `max(1, 10% of abs(best score))` of the best score. The one-point floor makes a best score of `+2` admit `+1`, and also gives a defined tolerance when the best is zero or negative.
+At decision time, a scored legal placement is eligible when
+`10 * (best - candidate) <= abs(best)` in raw Strategic units. The best
+value and each candidate value come from the latest completed score
+available for each move, and depths can differ. Plan 0048 defines the
+search schedule, deadline behavior, seed, and private diagnostics.
 
-The child plan must settle these details before implementation:
-
-- Convert every candidate to the same side-to-move perspective and final-score units. Do not compare raw Strategic heuristic values with exact-search values unless both are explicitly normalized to the same contract.
-- Compare root moves from the same completed search depth. Decide how interrupted iterations and exact endgame results produce a complete candidate set.
-- Specify the seeded sampling rule and its distribution among eligible moves. Use the same rule for both seats and make a match reproducible from persisted inputs.
-- Record enough selection metadata to distinguish intentional near-best choices from search ties or timeout fallbacks without exposing private evaluator state in public artifacts.
-
-The formula is a proposed operational interpretation of the requested 10% band and ±1 score allowance; the child plan owns final rounding and reporting details.
+Unit 4b was the final-disc-margin calibration prerequisite for the earlier
+selection proposal. Unit 5 now compares raw score gaps directly.
 
 ## XOT Large competition boundary
 
@@ -130,8 +126,7 @@ Before implementation, the child plan must choose between an operator-only XOT L
 ```text
 AI board adapter and correctness corpus
   └──> staged search changes ──> comparable root-move scores
-                                  ├──> StrategicEvaluator adaptation
-                                  └──> near-best move selection
+                                  └──> StrategicEvaluator adaptation ──> near-best move selection
 
 existing XOT Large ruleset ──> separate XOT Large match generation/ranking
 
@@ -153,7 +148,7 @@ Search and ranking work can proceed independently after the parent is reviewed. 
 
 - The implementation matrix distinguishes current code, source evidence, adaptation work, and claims that still need Arena measurement.
 - Each child plan has one owning repository, a bounded change, a prerequisite, and observable correctness/strength/resource evidence.
-- The near-best formula uses a common normalized score and leaves sampling/rounding details for an explicit reviewed contract.
+- The near-best rule uses the latest available Strategic score for each candidate and has a reviewed deadline and sampling contract.
 - XOT Large is treated as existing game support with a separate tournament/ranking scope.
 - The local replay-fixture issue and viewer polling are connected to the replay demonstration without becoming prerequisites for engine or ranking work.
 
