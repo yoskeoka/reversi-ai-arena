@@ -58,7 +58,7 @@ consumer of the Reversi game and protocol crates while shipping through the
 - The player must not panic when those fields disagree.
 - If the decoded turn payload is internally inconsistent, the player should
   reconstruct the legal move set it believes from the visible board and choose
-  the best action from that believed legal set.
+  from that believed legal set using the normal selection rule.
 - If the player cannot justify any placement from the visible board, it may
   fall back to `pass` as its own believed legal response, even though the game
   master may later reject that action.
@@ -82,46 +82,53 @@ The game master gives the player 1,000 ms to respond. The player starts a
 parameters.
 
 Search starts at depth one and goes up to twice the number of empty squares
-plus two plies. Each placement or explicit pass uses one ply. The player
-evaluates a finished game immediately.
+plus two plies. The depth includes the root placement. Each subsequent
+placement or explicit pass uses one ply. The player evaluates a finished
+game immediately.
 
-The player returns the result of its deepest completed iteration. An iteration
-must finish before the soft deadline to supply a result.
+The player searches each legal root placement in row and column order at
+depth one, then repeats in that order at each greater depth. A root search
+uses a full window and publishes its exact minimax score from the root
+player's perspective only after the search and its final deadline check
+succeed. Each root keeps its latest completed score and depth. At decision
+time, scored roots can have different depths. Unscored roots are excluded.
 
-If no iteration finishes, the player places at the smallest legal row and
+Let `best` be the highest available raw Strategic score. A placement with
+score `s` is eligible if `10 * (best - s) <= abs(best)`, computed with
+widened integers. A best score of 1,000 admits 900, a best score of -3,000
+admits -3,300, and a best score of zero admits only ties.
+
+The player draws uniformly from eligible placements in row and column
+order. Its seed is the UTF-8 bytes of `reversi-near-best-v1`, followed by the
+visible turn number as four big-endian bytes and the UTF-8 bytes of the
+current `init.match_id`. Both seats use the same rule. Each successful
+`init` replaces the session match ID. Direct library calls and turn-only
+sessions use an empty match ID. The draw uses the same SHA-256 counter and
+rejection sampler as XOT opening selection. Identical seeds and candidate
+snapshots give the same action. Host scheduling can change the snapshot
+available at the deadline.
+
+If no root has a score, the player places at the smallest legal row and
 column. When the believed legal set is empty, the player returns a pass
 without searching.
 
-At a given completed depth, the same turn input returns the same action
-independently of earlier requests. Host scheduling can affect the completed
-depth. Among equally scoring placements, the player selects the smallest row,
-then the smallest column.
+### Opt-in search diagnostics
 
-### Opt-in root score diagnostics
+With `search-diagnostics` enabled, the player emits two records on stderr
+from the same search used by the default build. Stdout carries only
+JSON-RPC responses.
 
-With `search-diagnostics` enabled, the player searches each believed legal
-placement with a full window and reports one `reversi-search` line on stderr
-per turn. The line includes the turn number, completed depth, search visits,
-stop reason (`horizon`, `deadline`, or `pass`), and `root_scores`. The
-`root_scores` field is a compact JSON array of objects with zero-based
-`row` and `col` and a signed integer `score`. Each believed legal
-placement appears once, ordered by row and then column.
-
-A score is the exact minimax value at the reported depth from the root
-player's perspective, in raw units of the pinned Strategic evaluator. The
-depth includes the root placement, and each subsequent placement or explicit
-pass uses one ply. Raw scores
-require calibration before use as disc margins or in percentage-based move
-selection.
-
-The depth, score list, and coordinate-first maximum come from the same
-iteration and become available together after its final deadline check. If
-a deeper iteration is interrupted, the player reports the previous completed
-iteration. If the first iteration is interrupted or the player must pass,
-the depth is zero and the array is empty. The normal first-legal or pass
-action is used in those cases. Stdout still carries only JSON-RPC responses.
-The default build uses its ordinary root search and emits no search
-diagnostics.
+- `reversi-search` preserves the last full-round summary. It includes the
+  turn number, completed depth, search visits, stop reason (`horizon`,
+  `deadline`, or `pass`), and `root_scores`. The score list is a compact
+  JSON array with zero-based `row` and `col` and signed integer `score`
+  in coordinate order. Before a full round completes and on a pass, the
+  depth is zero and the array is empty.
+- `reversi-selection` prefixes a JSON object with `turn`, the full seed as
+  lowercase hex in `seed`, the latest scored roots in `root_scores`,
+  the protocol `action`, and a `reason` of `sampled`,
+  `first-legal-fallback`, or `pass`. Each scored root adds its own
+  completed `depth` to the coordinate and score fields.
 
 ## Fixture Ownership
 
@@ -149,7 +156,9 @@ diagnostics.
   plus a bounded deeper sample with both colors, forced-pass descendants,
   and terminal leaves. Compare lists with and without the transposition
   table. Controlled clocks must verify that an interrupted iteration
-  cannot replace the last completed list or leak scores into another turn.
+  preserves the last full-round list, retains previous scores for interrupted
+  roots, and does not leak scores into another turn. Verify each published
+  score at its own depth and reproduce selections from captured inputs.
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
   Verify diagnostic actions and reported depths on saved turns and
@@ -192,9 +201,9 @@ full boards, draws, and wipeouts.
   count minus the other side's count. These counts also decide the result
   of a normal game. When play ends, no side can act.
 - A separate search test uses matching state and hints for each active
-  board. With search depth fixed at the former two- or three-ply schedule, the player must
-  agree with exhaustive minimax using Strategic scores, or pass on a
-  forced-pass position. Controlled-clock search tests verify
-  repeatability at the same completed depth and both deadline fallbacks.
+  board. At the former two- or three-ply depth, published scores must agree
+  with exhaustive minimax using Strategic scores. Controlled-clock
+  search tests verify repeatability for the same snapshot, partial rounds,
+  first-legal fallback, and forced pass.
 
 The player builds and tests run with the files in this repository.

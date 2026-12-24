@@ -10,6 +10,7 @@ use reversi_game::{
     Action, ActionKind, Disc, GAME_ID, GAME_VERSION, LegalActionHint, PlayerColor, Position,
     RULESET_VERSION, ReversiPlayerGameOverParams, ReversiPlayerInitParams, ReversiPlayerTurnParams,
     ReversiPlayerTurnResult, VisibleState, engine::BOARD_SIZE, engine::MatchState,
+    opening::select_index,
 };
 
 mod board;
@@ -97,22 +98,56 @@ pub fn choose_action_since(
     hint: &LegalActionHint,
     started: Instant,
 ) -> Action {
-    choose_action_with_clock(state, hint, || started.elapsed() >= SOFT_TURN_LIMIT)
+    choose_action_for_match_since(state, hint, "", started)
 }
 
-fn choose_action_with_clock(
+/// Chooses using the current session's match ID and the original dispatch time.
+pub fn choose_action_for_match_since(
     state: &VisibleState,
     hint: &LegalActionHint,
-    expired: impl Fn() -> bool,
+    match_id: &str,
+    started: Instant,
 ) -> Action {
-    let decision = choose_turn(state, hint, expired);
+    let seed = selection_seed(match_id, state.turn);
+    let decision = choose_turn(state, hint, &seed, || started.elapsed() >= SOFT_TURN_LIMIT);
     #[cfg(feature = "search-diagnostics")]
-    eprintln!("{}", decision.diagnostics.line(state.turn));
+    {
+        eprintln!("{}", decision.diagnostics.line(state.turn));
+        eprintln!("{}", decision.selection_line(state.turn, &seed));
+    }
     decision.action
+}
+
+fn selection_seed(match_id: &str, turn: u32) -> Vec<u8> {
+    let mut seed = b"reversi-near-best-v1".to_vec();
+    seed.extend_from_slice(&turn.to_be_bytes());
+    seed.extend_from_slice(match_id.as_bytes());
+    seed
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RootScore {
+    position: Position,
+    score: i32,
+    depth: u8,
+}
+
+fn is_eligible(best: i32, score: i32) -> bool {
+    let best = i64::from(best);
+    10 * (best - i64::from(score)) <= best.abs()
+}
+
+fn sample_position(scores: &[RootScore], seed: &[u8]) -> Option<Position> {
+    let best = scores.iter().map(|root| root.score).max()?;
+    let eligible = scores.iter().filter(|root| is_eligible(best, root.score));
+    let index = select_index(eligible.clone().count() as u64, seed) as usize;
+    eligible.map(|root| root.position).nth(index)
 }
 
 struct TurnDecision {
     action: Action,
+    #[cfg(any(feature = "search-diagnostics", test))]
+    latest: Vec<RootScore>,
     #[cfg(feature = "search-diagnostics")]
     diagnostics: TurnDiagnostics,
 }
@@ -122,7 +157,7 @@ struct TurnDiagnostics {
     depth: u8,
     visits: usize,
     stop: &'static str,
-    root_scores: Vec<(Position, i32)>,
+    root_scores: Vec<RootScore>,
 }
 
 #[cfg(feature = "search-diagnostics")]
@@ -131,8 +166,8 @@ impl TurnDiagnostics {
         let scores: Vec<_> = self
             .root_scores
             .iter()
-            .map(|(position, score)| {
-                serde_json::json!({"row": position.row, "col": position.col, "score": score})
+            .map(|root| {
+                serde_json::json!({"row": root.position.row, "col": root.position.col, "score": root.score})
             })
             .collect();
         let table = if self.stop == "pass" {
@@ -150,9 +185,44 @@ impl TurnDiagnostics {
     }
 }
 
+#[cfg(feature = "search-diagnostics")]
+impl TurnDecision {
+    fn selection_line(&self, turn: u32, seed: &[u8]) -> String {
+        use std::fmt::Write as _;
+
+        let mut hex_seed = String::with_capacity(seed.len() * 2);
+        for byte in seed {
+            write!(&mut hex_seed, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        let scores: Vec<_> = self
+            .latest
+            .iter()
+            .map(|root| {
+                serde_json::json!({
+                    "row": root.position.row, "col": root.position.col,
+                    "score": root.score, "depth": root.depth,
+                })
+            })
+            .collect();
+        let reason = match (self.action.kind, self.latest.is_empty()) {
+            (ActionKind::Pass, _) => "pass",
+            (ActionKind::Place, true) => "first-legal-fallback",
+            (ActionKind::Place, false) => "sampled",
+        };
+        format!(
+            "reversi-selection {}",
+            serde_json::json!({
+                "turn": turn, "seed": hex_seed, "root_scores": scores,
+                "action": self.action, "reason": reason,
+            })
+        )
+    }
+}
+
 fn choose_turn(
     state: &VisibleState,
     hint: &LegalActionHint,
+    seed: &[u8],
     expired: impl Fn() -> bool,
 ) -> TurnDecision {
     let BelievedTurn {
@@ -163,6 +233,8 @@ fn choose_turn(
     let Some(&fallback) = legal_actions.first() else {
         return TurnDecision {
             action: action_for(None),
+            #[cfg(any(feature = "search-diagnostics", test))]
+            latest: Vec::new(),
             #[cfg(feature = "search-diagnostics")]
             diagnostics: TurnDiagnostics {
                 depth: 0,
@@ -174,30 +246,27 @@ fn choose_turn(
     };
     let horizon = (2 * count_empty_on_state(&match_state_from_visible_state(state)) + 2) as u8;
     let mut search = Search::new(current_player, expired, Some(Table::new()));
-
-    #[cfg(not(feature = "search-diagnostics"))]
-    {
-        let (position, _) = search.deepen(state, &legal_actions, fallback, horizon);
-        TurnDecision {
-            action: action_for(Some(position)),
-        }
-    }
-    #[cfg(feature = "search-diagnostics")]
-    {
-        let completed = search.deepen_scored(state, &legal_actions, fallback, horizon);
-        TurnDecision {
-            action: action_for(Some(completed.position)),
-            diagnostics: TurnDiagnostics {
-                depth: completed.depth,
-                visits: search.visits,
-                stop: if completed.depth == horizon {
-                    "horizon"
-                } else {
-                    "deadline"
-                },
-                root_scores: completed.root_scores,
+    let scores = search.deepen(state, &legal_actions, horizon);
+    let position = sample_position(&scores.latest, seed).unwrap_or(fallback);
+    TurnDecision {
+        action: action_for(Some(position)),
+        #[cfg(any(feature = "search-diagnostics", test))]
+        latest: scores.latest,
+        #[cfg(feature = "search-diagnostics")]
+        diagnostics: TurnDiagnostics {
+            depth: scores.completed.first().map_or(0, |root| root.depth),
+            visits: search.visits,
+            stop: if scores
+                .completed
+                .first()
+                .is_some_and(|root| root.depth == horizon)
+            {
+                "horizon"
+            } else {
+                "deadline"
             },
-        }
+            root_scores: scores.completed,
+        },
     }
 }
 
@@ -307,11 +376,10 @@ fn simulate_action(
 #[derive(Debug, PartialEq, Eq)]
 struct Deadline;
 
-#[cfg(feature = "search-diagnostics")]
-struct ScoredIteration {
-    position: Position,
-    depth: u8,
-    root_scores: Vec<(Position, i32)>,
+struct RootScores {
+    latest: Vec<RootScore>,
+    #[cfg(feature = "search-diagnostics")]
+    completed: Vec<RootScore>,
 }
 
 struct Search<F> {
@@ -349,25 +417,48 @@ impl<F: Fn() -> bool> Search<F> {
         }
     }
 
-    #[cfg(any(not(feature = "search-diagnostics"), test))]
-    fn deepen(
-        &mut self,
-        state: &VisibleState,
-        actions: &[Position],
-        fallback: Position,
-        horizon: u8,
-    ) -> (Position, u8) {
-        let mut completed = (fallback, 0);
+    fn deepen(&mut self, state: &VisibleState, actions: &[Position], horizon: u8) -> RootScores {
+        let mut scores = RootScores {
+            latest: Vec::with_capacity(actions.len()),
+            #[cfg(feature = "search-diagnostics")]
+            completed: Vec::with_capacity(actions.len()),
+        };
         for depth in 1..=horizon {
-            let Ok(Some((position, _))) = self.best_move(state, actions, depth) else {
-                break;
-            };
-            completed = (position, depth);
+            for (index, &position) in actions.iter().enumerate() {
+                let Ok(root) = self.score_candidate(state, position, depth) else {
+                    return scores;
+                };
+                if depth == 1 {
+                    scores.latest.push(root);
+                } else {
+                    scores.latest[index] = root;
+                }
+            }
+            #[cfg(feature = "search-diagnostics")]
+            scores.completed.clone_from(&scores.latest);
         }
-        completed
+        scores
     }
 
-    #[cfg(any(not(feature = "search-diagnostics"), test))]
+    fn score_candidate(
+        &mut self,
+        state: &VisibleState,
+        position: Position,
+        depth: u8,
+    ) -> Result<RootScore, Deadline> {
+        self.check_deadline()?;
+        let next = simulate_action(state, self.root_player, position);
+        let score = self.alpha_beta(&next, depth - 1, i32::MIN, i32::MAX)?;
+        self.check_deadline()?;
+        Ok(RootScore {
+            position,
+            score,
+            depth,
+        })
+    }
+
+    // Historical incumbent-window baseline for the search comparison tests.
+    #[cfg(test)]
     fn best_move(
         &mut self,
         state: &VisibleState,
@@ -390,56 +481,6 @@ impl<F: Fn() -> bool> Search<F> {
         }
         self.check_deadline()?;
         Ok(best)
-    }
-
-    #[cfg(feature = "search-diagnostics")]
-    fn deepen_scored(
-        &mut self,
-        state: &VisibleState,
-        actions: &[Position],
-        fallback: Position,
-        horizon: u8,
-    ) -> ScoredIteration {
-        let mut completed = ScoredIteration {
-            position: fallback,
-            depth: 0,
-            root_scores: Vec::new(),
-        };
-        for depth in 1..=horizon {
-            let Ok(iteration) = self.score_root(state, actions, fallback, depth) else {
-                break;
-            };
-            completed = iteration;
-        }
-        completed
-    }
-
-    #[cfg(feature = "search-diagnostics")]
-    fn score_root(
-        &mut self,
-        state: &VisibleState,
-        actions: &[Position],
-        fallback: Position,
-        depth: u8,
-    ) -> Result<ScoredIteration, Deadline> {
-        self.check_deadline()?;
-        let mut root_scores = Vec::with_capacity(actions.len());
-        let mut best = (fallback, i32::MIN);
-        for &position in actions {
-            self.check_deadline()?;
-            let next = simulate_action(state, self.root_player, position);
-            let score = self.alpha_beta(&next, depth - 1, i32::MIN, i32::MAX)?;
-            root_scores.push((position, score));
-            if score > best.1 {
-                best = (position, score);
-            }
-        }
-        self.check_deadline()?;
-        Ok(ScoredIteration {
-            position: best.0,
-            depth,
-            root_scores,
-        })
     }
 
     fn alpha_beta(
