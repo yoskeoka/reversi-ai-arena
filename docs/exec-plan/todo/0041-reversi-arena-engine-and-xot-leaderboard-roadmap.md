@@ -46,8 +46,8 @@ searches agreed on exact best scores and actions across the paired corpus.
 Leaf evaluations fell from 245 to 133 at depth 2 and from 22 to 19 at depth 3.
 All nine WASI match pairs agreed on the opening, full action sequence, final
 board, scores, and result. Both builds completed every decision under the
-1,000 ms deadline and 64-page WASI cap. The shared post-match notification
-failure is tracked in `docs/issues/0004-reference-player-game-over-summary.md`.
+1,000 ms deadline and 64-page WASI cap. PR #126 later resolved the shared
+post-match notification failure (issue 0004).
 Unit 3 added iterative deepening and a per-turn 2,048-slot table. At matched
 depths, the saved-board searches agreed on exact scores and actions with the
 exhaustive oracle. A pinned-runner sample of nine baseline and nine candidate
@@ -83,8 +83,8 @@ A color-swapped match pair per ruleset produced 338 accepted turns across
 Standard, XOT Large, and XOT Small. The maximum turn wall time was
 716.179 ms, and peak host runner RSS ranged from 33,356 to 37,104 KiB.
 All six matches completed without in-play errors or forfeits. The
-post-match acknowledgement decode failure reproduced and remains tracked in
-`docs/issues/0004-reference-player-game-over-summary.md`. Strategic won all
+diagnostic artifacts had the post-match acknowledgement decode failure
+later fixed in PR #126. Strategic won all
 six runtime smoke games on the fixed seed. Playing strength still requires
 independent evidence across more starts.
 
@@ -125,8 +125,9 @@ both players was 749.611 ms, and host runner peak RSS was 36,780 to
 roots had a score on each placement. Of the placements, 114 used mixed
 depths, 37 had multiple eligible moves, and nine selected a move below the
 highest score. The largest selected gap was 18 raw points. These games
-serve as runtime smoke coverage. The known post-match decode failure
-remains tracked in `docs/issues/0004-reference-player-game-over-summary.md`.
+serve as runtime smoke coverage. The candidate acknowledged `game_over`
+and shut down cleanly in all six matches. The saved baseline from PR #127
+still reproduced the shutdown failure fixed in PR #126.
 
 ## XOT Large competition boundary
 
