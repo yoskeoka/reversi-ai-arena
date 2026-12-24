@@ -67,14 +67,15 @@ consumer of the Reversi game and protocol crates while shipping through the
 
 Phase 2 is not satisfied by a first-legal or scripted completion bot.
 
-The Rust mainline player must exceed the Phase 1 fixture bots by applying
-non-trivial move selection logic that combines:
-
-- legal-move simulation on the current visible board
-- corner preference
-- corner-adjacent risk penalties when the corner is still empty
-- mobility pressure on the opponent
-- edge and disc-balance heuristics as tie-break support
+For every supported ruleset, the Rust mainline player simulates legal
+moves and evaluates leaves from the root player's color using the default
+Strategic evaluator from Reversi Adventure revision
+`74d4f44b47cbac3bddc9337f83210ab5534d2be9`. The locally bundled
+`default-0074-v2.json` profile supplies the phase weights. The phase is
+selected in five-placement buckets from the occupied square count. Phase 1
+covers up to eight occupied squares, and phase 12 covers 59 or more. An explicit pass keeps the phase.
+Terminal leaves use the same board evaluator. The game master still
+decides match results and reports disc counts.
 
 The game master gives the player 1,000 ms to respond. The player starts a
 700 ms monotonic search budget at turn dispatch before decoding the typed
@@ -107,9 +108,9 @@ stop reason (`horizon`, `deadline`, or `pass`), and `root_scores`. The
 placement appears once, ordered by row and then column.
 
 A score is the exact minimax value at the reported depth from the root
-player's perspective, in raw units of the current Arena evaluator. The same
-evaluator applies to terminal leaves. The depth includes the root placement,
-and each subsequent placement or explicit pass uses one ply. Raw scores
+player's perspective, in raw units of the pinned Strategic evaluator. The
+depth includes the root placement, and each subsequent placement or explicit
+pass uses one ply. Raw scores
 require calibration before use as disc margins or in percentage-based move
 selection.
 
@@ -151,6 +152,18 @@ diagnostics.
   cannot replace the last completed list or leak scores into another turn.
 - Runner-based verification must execute the player through its cached
   `wasm-wasi` artifact rather than through a native subprocess fallback.
+  Verify diagnostic actions and reported depths on saved turns and
+  exercise accepted decisions for all supported rulesets within the turn
+  and memory limits.
+
+### Offline Strategic score compatibility
+
+Compare exact signed scores for both colors with saved outputs from the
+pinned Adventure evaluator. The fixture records the source revision and
+profile digest. It covers the saved Arena boards, legally reached positions
+in all twelve phases, Standard and XOT starts, corner and adjacent squares,
+forced pass and terminal positions, and positions on either side of phase
+and late piece-count boundaries.
 
 ### Offline board compatibility
 
@@ -178,10 +191,10 @@ full boards, draws, and wipeouts.
 - Scores count discs on the board. For each side, the signed score is its
   count minus the other side's count. These counts also decide the result
   of a normal game. When play ends, no side can act.
-- The test uses matching state and hints for each active board. With search
-  depth fixed at the former two- or three-ply schedule, the player must
-  match the pinned Arena move or pass. Controlled-clock search tests verify
+- A separate search test uses matching state and hints for each active
+  board. With search depth fixed at the former two- or three-ply schedule, the player must
+  agree with exhaustive minimax using Strategic scores, or pass on a
+  forced-pass position. Controlled-clock search tests verify
   repeatability at the same completed depth and both deadline fallbacks.
 
-The adapter and saved boards are compiled only for tests. The player builds
-and tests run with the files in this repository.
+The player builds and tests run with the files in this repository.

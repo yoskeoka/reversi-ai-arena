@@ -1,9 +1,13 @@
-use reversi_game::{Action, ActionKind, Disc, PlayerColor, Position, engine::BOARD_SIZE};
+use reversi_game::{Disc, PlayerColor, engine::BOARD_SIZE};
 
+#[cfg(test)]
+use reversi_game::{Action, ActionKind, Position};
+
+#[cfg(test)]
 mod tests;
 
-const NOT_A_FILE: u64 = 0xfefe_fefe_fefe_fefe;
-const NOT_H_FILE: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+pub(super) const NOT_A_FILE: u64 = 0xfefe_fefe_fefe_fefe;
+pub(super) const NOT_H_FILE: u64 = 0x7f7f_7f7f_7f7f_7f7f;
 
 const SHIFTS: [fn(u64) -> u64; 8] = [
     |bits| bits >> 8,
@@ -22,6 +26,7 @@ pub(super) struct Board {
     white: u64,
 }
 
+#[cfg(test)]
 fn square(position: Position) -> Option<u64> {
     let row = usize::from(position.row);
     let col = usize::from(position.col);
@@ -29,25 +34,47 @@ fn square(position: Position) -> Option<u64> {
 }
 
 impl Board {
+    #[cfg(test)]
     pub(super) fn from_masks(black: u64, white: u64) -> Option<Self> {
         (black & white == 0).then_some(Self { black, white })
     }
 
+    #[cfg(test)]
     fn from_rows(rows: &[Vec<Disc>]) -> Option<Self> {
         if rows.len() != BOARD_SIZE || rows.iter().any(|row| row.len() != BOARD_SIZE) {
             return None;
         }
-        let mut board = Self::from_masks(0, 0)?;
-        for (index, disc) in rows.iter().flatten().enumerate() {
+        Some(Self::from_discs(rows.iter().flatten()))
+    }
+
+    pub(super) fn from_array(rows: &[[Disc; BOARD_SIZE]; BOARD_SIZE]) -> Self {
+        Self::from_discs(rows.iter().flatten())
+    }
+
+    fn from_discs<'a>(discs: impl Iterator<Item = &'a Disc>) -> Self {
+        let mut board = Self { black: 0, white: 0 };
+        for (index, disc) in discs.enumerate() {
             match disc {
                 Disc::Black => board.black |= 1 << index,
                 Disc::White => board.white |= 1 << index,
                 Disc::Empty => {}
             }
         }
-        Some(board)
+        board
     }
 
+    pub(super) fn color_at(self, index: u8) -> Option<PlayerColor> {
+        let bit = 1 << index;
+        if self.black & bit != 0 {
+            Some(PlayerColor::Black)
+        } else if self.white & bit != 0 {
+            Some(PlayerColor::White)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn rows(self) -> [[Disc; BOARD_SIZE]; BOARD_SIZE] {
         std::array::from_fn(|row| {
             std::array::from_fn(|col| {
@@ -63,26 +90,28 @@ impl Board {
         })
     }
 
-    fn pieces(self, color: PlayerColor) -> u64 {
+    pub(super) fn pieces(self, color: PlayerColor) -> u64 {
         match color {
             PlayerColor::Black => self.black,
             PlayerColor::White => self.white,
         }
     }
 
-    fn empty(self) -> u64 {
+    pub(super) fn empty(self) -> u64 {
         !(self.black | self.white)
     }
 
+    #[cfg(test)]
     fn count(self, color: PlayerColor) -> i16 {
         self.pieces(color).count_ones() as i16
     }
 
+    #[cfg(test)]
     fn difference(self, color: PlayerColor) -> i16 {
         self.count(color) - self.count(color.opponent())
     }
 
-    fn legal(self, color: PlayerColor) -> u64 {
+    pub(super) fn legal(self, color: PlayerColor) -> u64 {
         let own = self.pieces(color);
         let opponent = self.pieces(color.opponent());
         SHIFTS.into_iter().fold(0, |legal, shift| {
@@ -90,6 +119,7 @@ impl Board {
         })
     }
 
+    #[cfg(test)]
     fn flips(self, color: PlayerColor, position: Position) -> Option<u64> {
         let place = square(position)?;
         if self.empty() & place == 0 {
@@ -118,6 +148,7 @@ fn capture_ray(origin: u64, opponent: u64, shift: fn(u64) -> u64) -> u64 {
     ray
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Turn {
     board: Board,
@@ -126,6 +157,7 @@ struct Turn {
     passes: u8,
 }
 
+#[cfg(test)]
 impl Turn {
     fn after(self, action: &Action) -> Option<Self> {
         let color = self.actor?;

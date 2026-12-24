@@ -1,10 +1,9 @@
 use std::{collections::HashSet, fmt::Debug};
 
-use reversi_game::{LegalActionHint, engine::MatchState, opening::initial_state};
+use reversi_game::{engine::MatchState, opening::initial_state};
 use serde_json::Value;
 
 use super::*;
-use crate::choose_at_frozen_depth;
 
 const COLORS: [PlayerColor; 2] = [PlayerColor::Black, PlayerColor::White];
 const PASS: Action = Action {
@@ -459,19 +458,7 @@ fn frozen_board_differential() {
             serde_json::from_value(field(case, "action").clone()).expect("player action");
         if let Some(color) = actor {
             seats[usize::from(color == PlayerColor::White)] += 1;
-            let visible = arena.visible_state_for(color);
-            let hint = LegalActionHint {
-                legal_actions: visible.legal_actions.clone(),
-            };
-            let expected = frozen_action.expect("active root has a player action");
-            for _ in 0..2 {
-                check(
-                    choose_at_frozen_depth(&visible, &hint),
-                    expected.clone(),
-                    &context,
-                    "Arena base player action",
-                );
-            }
+            let expected = frozen_action.expect("active root has a frozen baseline action");
             assert!(
                 root.after(&expected).is_some(),
                 "{context}: frozen action is illegal"

@@ -22,7 +22,7 @@ Both implementations share Reversi ancestry and have different board representat
 | --- | --- | --- | --- |
 | Rules and board | The game master uses `MatchState` and an 8×8 array in `games/reversi/src/engine.rs`. It owns legal actions, forced passes, and terminal rules. | The AI engine uses a bitboard representation and its own move-generation/search types. | Keep the Arena game-master contract authoritative. First define and verify an AI-side board adapter; do not replace game-master rules as part of an AI port. |
 | Search | `players/rust-reference/src/lib.rs::choose_action` uses fixed-root alpha-beta with iterative deepening, a 700 ms soft deadline, and a per-turn transposition table. It orders internal moves by cached hint and corner preference and breaks score ties by row then column at the root. | `rust/reversi-ai/src/search/` has Negascout, iterative deepening, transposition tables, successor-aware move ordering, and a separate exact endgame solver. | Search has the clearest near-term porting opportunity, but the mechanisms should be introduced in independently measurable steps under WASI time and memory limits. |
-| Evaluation | The Arena bot has its own shallow positional evaluator in `evaluate_state`. | `StrategicEvaluator` supports the v2 profile with 24 features across 12 five-move intervals. | Port the default Strategic board evaluator and profile as a unit. Check score equality from the same evaluation color and verify the Arena WASI budget. Calibrate the raw score for near-best selection separately. |
+| Evaluation | The Arena reference player scores leaves with Adventure’s pinned default Strategic board evaluator and bundled v2 profile. | `StrategicEvaluator` supports the v2 profile with 24 features across 12 five-move intervals. | Plan 0047 verified exact score parity and Arena WASI limits. The raw score still needs final-disc-margin calibration for near-best selection. |
 | Strategic evidence | There is no Arena match evidence establishing the current bot as a useful strength baseline. | The source repository has phase-specific ablations and feature trials. The 0073 ablation includes both harmful and potentially helpful removals; follow-up trials 0075–0077 do not establish a general strength gain. Earlier full-profile screening was inconclusive. | Use the Adventure default evaluation as the Arena reference implementation. Independent matches are needed for any claim about a gain in Arena playing strength. |
 | Search performance evidence | WASM execution limits are part of the game artifact contract. | The accepted search series reduced host wall time by 59.2% for heuristic depth 12 and 79.1% for exact 16-empty workloads, with all 80 paired results matching on outcome, score, principal variation, depth, and exactness. CPU time and peak RSS were not measured. | Strong evidence for a semantics-preserving source optimization, but not a WASM speed or memory guarantee. Re-measure after each adapted step in the Arena target runtime. |
 | Rulesets | `Ruleset::ALL` and both game/AI manifests already include `standard-xot-large` and `standard-xot-small`. | XOT source data and selection work exist in Adventure. | XOT Large game support is already present. The remaining request is a separate fixed competition/ranking scope and an operational way to keep it populated, not a new ruleset implementation. |
@@ -71,14 +71,32 @@ maximum observed turn wall time was 704.554 ms. The experiment measures
 scoring cost with the frozen evaluator. See the implementation PR and Git
 history for the per-input measurements and runtime evidence.
 
+Unit 4a completed the Strategic port in plan 0047. On 48 Arena and legally
+replayed positions, all 96 color-specific scores matched Adventure revision
+`74d4f44b47cbac3bddc9337f83210ab5534d2be9`. The diagnostic builds were
+compared on 18 saved WASI turns under the same 64-page guest cap. Strategic
+matched the former evaluator's depth on ten placements and reached one
+more ply on three. Both builds passed on five inputs and completed at least
+one iteration for every live placement.
+
+A color-swapped match pair per ruleset produced 338 accepted turns across
+Standard, XOT Large, and XOT Small. The maximum turn wall time was
+716.179 ms, and peak host runner RSS ranged from 33,356 to 37,104 KiB.
+All six matches completed without in-play errors or forfeits. The
+post-match acknowledgement decode failure reproduced and remains tracked in
+`docs/issues/0004-reference-player-game-over-summary.md`. Strategic won all
+six runtime smoke games on the fixed seed. Playing strength still requires
+independent evidence across more starts. Raw Strategic scores still need
+final-disc-margin calibration before they can set a near-best threshold.
+
 | Order | Owning repository | Child-plan unit | Completion evidence |
 | --- | --- | --- | --- |
 | 0 | `ai-arena` | Advance `ai-arena/docs/issues/0122-phase8-reversi-public-replay-fixture-contract.md`: define and publish the versioned public replay/final-state fixture pair and its anonymous endpoint compatibility check. Keep the platform payload opaque and Reversi decoding in the game repository. | A fixture generated from public game-master transport is consumed by the viewer contract check; private `record.json` and `history.json` are not inputs. |
 | 1 | `reversi-ai-arena` | Define an AI-facing board adapter and differential correctness corpus between Arena rules and the selected Adventure source behavior. | Legal moves, pass handling, terminal detection, and score conversion agree on the bounded corpus before search changes are measured. |
 | 2 | `reversi-ai-arena` | Port a first search improvement with the current evaluator held fixed, beginning with alpha-beta/Negascout-compatible pruning and explicit move ordering. | Same-position output and completed-depth evidence, plus WASI time/memory measurements under the registered runtime budget. |
 | 3 | `reversi-ai-arena` | Add iterative deepening and a transposition table as a separately reviewable step; assess the exact endgame solver in its own follow-up if its resource profile warrants it. | Legal fallback at the soft deadline, deterministic choices at a given completed depth, table lifecycle correctness, and target-runtime bounds. Exact search is not assumed to fit merely because native results did. |
-| 3a | `reversi-ai-arena` | Completed in plan 0045. Measure comparable root-move scores in an opt-in diagnostic build with the current evaluator. | Exhaustive score agreement, complete-iteration publication, and the matched WASI cost comparison recorded above. |
-| 4a | `reversi-ai-arena` | [Plan 0047](0047-reversi-arena-engine-and-xot-leaderboard-strategic.md) ports Adventure’s default Strategic board evaluator and profile to the Arena reference player. | Exact score parity with the pinned Adventure source and accepted WASI decisions within the Arena runtime limits. |
+| 3a | `reversi-ai-arena` | Completed in plan 0045. Measure comparable root-move scores in an opt-in diagnostic build with the former Arena evaluator. | Exhaustive score agreement, complete-iteration publication, and the matched WASI cost comparison recorded above. |
+| 4a | `reversi-ai-arena` | Completed in plan 0047. Adventure’s default Strategic board evaluator and profile are the Arena reference player default. | Exact score parity with the pinned Adventure source and accepted WASI decisions within the Arena runtime limits. |
 | 4b | `reversi-ai-arena` | Define and validate the mapping from depth-limited root scores to a common signed final-disc-margin scale before Unit 5. Base the calibration plan on the evaluator and continuation policy it will assess. | Out-of-sample calibration against defined final margins and evidence of how the mapping changes near-best eligibility. |
 | 5 | `reversi-ai-arena` | Add reproducible near-best move selection for submitted bots. Use a side-to-move score in a common `[-64,+64]` final-score scale and retain a candidate when `best - candidate <= max(1, 0.10 * abs(best))`, subject to the scoring contract finalized in the child plan. | Same completed-depth score set for every legal root move, recorded selected move/seed, and a seeded rule applied symmetrically to both seats. |
 | 6 | `ai-arena` with `reversi-ai-arena` as game owner | Operate separate Standard and XOT Large competitions. Reuse the existing XOT Large artifact/ruleset and platform ruleset-scoped ranking; define how recurring match batches are created and whether the requested second leaderboard is operator-facing or public. | Each competition has one fixed ruleset, separate ranking scope, documented bot roster and match-generation policy, and no per-match ruleset switching. |
