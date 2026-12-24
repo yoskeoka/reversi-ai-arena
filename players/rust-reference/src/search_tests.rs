@@ -344,28 +344,14 @@ fn later_root_cutoff_equal_to_incumbent_does_not_replace_it() {
             .unwrap(),
         Some((c6, c6_score))
     );
-    #[cfg(feature = "search-diagnostics")]
-    {
-        let mut scored = Search::new(root, || false, Some(Table::new()));
-        assert_eq!(
-            scored.alpha_beta(&g6_state, depth - 1, c6_score, i32::MAX),
-            Ok(c6_score)
-        );
-        let result = scored
-            .score_root(&visible, &visible.legal_actions, c6, depth)
-            .unwrap();
-        assert_eq!(result.position, c6);
-        let expected: Vec<_> = visible
-            .legal_actions
-            .iter()
-            .map(|&position| {
-                let child = simulate_action(&visible, root, position);
-                (position, oracle.minimax(&child, depth - 1, root))
-            })
-            .collect();
-        assert_eq!(result.root_scores, expected);
-        assert_eq!(result.root_scores.last(), Some(&(g6, g6_score)));
-    }
+    let mut scored = Search::new(root, || false, Some(Table::new()));
+    assert_eq!(
+        scored.alpha_beta(&g6_state, depth - 1, c6_score, i32::MAX),
+        Ok(c6_score)
+    );
+    let result = scored.score_candidate(&visible, g6, depth).unwrap();
+    assert_eq!(result.score, g6_score);
+    assert!(!is_eligible(c6_score, result.score));
     check_root(
         &case.id,
         &state,
@@ -456,7 +442,7 @@ fn completed_depths_match_the_oracle_with_and_without_the_table() {
 }
 
 #[test]
-fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
+fn deadline_keeps_only_the_latest_published_score_per_root() {
     use std::cell::Cell;
 
     let (_, state) = saved_states()
@@ -464,107 +450,160 @@ fn deadline_preserves_the_last_completed_iteration_and_skips_partial_stores() {
         .unwrap();
     let root = state.current_player.unwrap();
     let visible = state.visible_state_for(root);
+    // A conflicting hint must not introduce a placement absent from the board.
     let hint = LegalActionHint {
-        legal_actions: visible.legal_actions.clone(),
+        legal_actions: vec![Position { row: 8, col: 8 }],
     };
     let mut actions = visible.legal_actions.clone();
     sort_coordinates(&mut actions);
-    let fallback = actions[0];
-    let expected = reference_move(&visible, root, &actions, 2).unwrap().0;
-    let next_winner = reference_move(&visible, root, &actions, 3).unwrap().0;
-    assert_ne!(expected, fallback);
-    assert_ne!(expected, next_winner);
-    assert_ne!(fallback, next_winner);
-    assert_eq!(
-        choose_action_with_clock(&visible, &hint, || true),
-        action_for(Some(fallback))
-    );
+    let seed = selection_seed("mixed-depth", visible.turn);
 
-    // Count the checks with the same table warmed by both completed depths.
-    // The last check is at publication, after the final root child returns.
-    let checks = Cell::new(0);
-    let clock = || {
-        checks.set(checks.get() + 1);
-        false
-    };
-    let mut search = Search::new(root, clock, Some(Table::new()));
-    search.best_move(&visible, &actions, 1).unwrap();
-    let after_one = checks.get();
-    assert_eq!(
-        search.best_move(&visible, &actions, 2).unwrap().unwrap().0,
-        expected
+    let ticks = Cell::new(0);
+    let mut search = Search::new(
+        root,
+        || {
+            ticks.set(ticks.get() + 1);
+            false
+        },
+        Some(Table::new()),
     );
-    let after_two = checks.get();
-    assert_eq!(
-        search.best_move(&visible, &actions, 3).unwrap().unwrap().0,
-        next_winner
-    );
-    let before_publish = checks.get() - 1;
+    let first = search.score_candidate(&visible, actions[0], 1).unwrap();
+    let after_first = ticks.get();
+    let mut round_one = vec![first];
+    for &position in &actions[1..] {
+        round_one.push(search.score_candidate(&visible, position, 1).unwrap());
+    }
+    let deepened = search.score_candidate(&visible, actions[0], 2).unwrap();
+    let after_deepened = ticks.get();
+    let mut mixed = round_one.clone();
+    mixed[0] = deepened;
 
-    let final_child = simulate_action(&visible, root, *actions.last().unwrap());
-    let key = Key::new(&final_child, final_child.current_player.unwrap());
-    assert_eq!(search.table.as_ref().unwrap().get(key).unwrap().depth, 2);
-    for stop in [
-        0,
-        after_one - 1,
-        after_two,
-        before_publish - 1,
-        before_publish,
-    ] {
+    let run = |state: &VisibleState, stop| {
         let ticks = Cell::new(0);
-        let expired = || {
+        choose_turn(state, &hint, &seed, || {
             let tick = ticks.get();
             ticks.set(tick + 1);
             tick >= stop
-        };
-        let mut search = Search::new(root, expired, Some(Table::new()));
-        let expected = if stop < after_one {
-            (fallback, 0)
-        } else {
-            (expected, 2)
-        };
+        })
+    };
+    for (stop, expected) in [
+        (0, &[][..]),
+        (after_first - 1, &[]),
+        (after_first, &round_one[..1]),
+        (after_deepened - 1, &round_one),
+        (after_deepened, &mixed),
+    ] {
+        let decision = run(&visible, stop);
+        assert_eq!(decision.latest, expected, "stop {stop}");
         assert_eq!(
-            search.deepen(&visible, &actions, fallback, 3),
-            expected,
-            "stop {stop}"
+            decision.action,
+            action_for(sample_position(expected, &seed).or(Some(actions[0])))
         );
-        if stop == before_publish - 1 {
-            assert!(
-                search
-                    .table
-                    .as_ref()
-                    .unwrap()
-                    .get(key)
-                    .is_none_or(|entry| entry.depth < 2)
+        for candidate in &decision.latest {
+            let child = simulate_action(&visible, root, candidate.position);
+            assert_eq!(
+                candidate.score,
+                Oracle::default().minimax(&child, candidate.depth - 1, root)
             );
+        }
+        #[cfg(feature = "search-diagnostics")]
+        {
+            let full_round = if stop < after_deepened - 1 {
+                &[][..]
+            } else {
+                &round_one
+            };
+            assert_eq!(decision.diagnostics.root_scores, full_round);
+            assert_eq!(decision.diagnostics.depth, u8::from(!full_round.is_empty()));
+            assert_eq!(decision.diagnostics.stop, "deadline");
         }
     }
 
-    #[cfg(not(feature = "search-diagnostics"))]
-    {
-        let run = |visible: &VisibleState, hint: &LegalActionHint| {
-            let checks = Cell::new(0);
-            choose_action_with_clock(visible, hint, || {
-                let tick = checks.get();
-                checks.set(tick + 1);
-                tick >= before_publish
-            })
-        };
-        let first = run(&visible, &hint);
-        let (_, alternate) = saved_states()
-            .find(|(id, _)| id == "xot-large-turn-9")
-            .unwrap();
-        let alternate = alternate.visible_state_for(PlayerColor::Black);
-        let alternate_hint = LegalActionHint {
-            legal_actions: alternate.legal_actions.clone(),
-        };
-        run(&alternate, &alternate_hint);
-        assert_eq!(run(&visible, &hint), first);
-        assert_eq!(first, action_for(Some(expected)));
-    }
+    let mut reversed = visible.clone();
+    reversed.legal_actions.reverse();
+    let decision = run(&reversed, after_deepened);
+    assert_eq!(decision.latest, mixed);
+    assert_eq!(decision.action, run(&visible, after_deepened).action);
+    assert!(run(&visible, 0).latest.is_empty());
 }
 
-#[cfg(feature = "search-diagnostics")]
+#[test]
+fn seeded_draw_includes_the_raw_score_boundary() {
+    let first = Position { row: 1, col: 2 };
+    let second = Position { row: 2, col: 1 };
+    for (best, boundary, outside) in [(1000, 900, 899), (-3000, -3300, -3301), (0, 0, -1)] {
+        assert!(is_eligible(best, best));
+        assert!(is_eligible(best, boundary));
+        assert!(!is_eligible(best, outside));
+        let mut scores = [
+            RootScore {
+                position: first,
+                score: best,
+                depth: 1,
+            },
+            RootScore {
+                position: second,
+                score: boundary,
+                depth: 3,
+            },
+        ];
+        let seed = selection_seed("m2", 1);
+        assert_eq!(sample_position(&scores, &seed), Some(second));
+        assert_eq!(
+            sample_position(&scores, &selection_seed("", 1)),
+            Some(first)
+        );
+        scores[1].score = outside;
+        assert_eq!(sample_position(&scores, &seed), Some(first));
+    }
+    assert!(is_eligible(i32::MIN, i32::MIN));
+    assert!(is_eligible(i32::MAX, i32::MAX - 214_748_364));
+    assert!(!is_eligible(i32::MAX, i32::MAX - 214_748_365));
+    assert!(!is_eligible(i32::MAX, i32::MIN));
+    assert_eq!(
+        selection_seed("mé", 0x01020304),
+        b"reversi-near-best-v1\x01\x02\x03\x04m\xc3\xa9"
+    );
+}
+
+#[test]
+fn same_seed_draws_from_equivalent_snapshots_for_both_colors() {
+    use std::cell::Cell;
+
+    let black = MatchState::new_standard();
+    let mut white = black.clone();
+    for disc in white.board.iter_mut().flatten() {
+        *disc = match disc {
+            Disc::Black => Disc::White,
+            Disc::White => Disc::Black,
+            Disc::Empty => Disc::Empty,
+        };
+    }
+    white.current_player = Some(PlayerColor::White);
+    let decide = |state: &MatchState, root| {
+        let visible = state.visible_state_for(root);
+        let ticks = Cell::new(0);
+        let stop = 3 * visible.legal_actions.len();
+        choose_turn(
+            &visible,
+            &LegalActionHint {
+                legal_actions: visible.legal_actions.clone(),
+            },
+            &selection_seed("same-match", visible.turn),
+            || {
+                let tick = ticks.get();
+                ticks.set(tick + 1);
+                tick >= stop
+            },
+        )
+    };
+    let first = decide(&black, PlayerColor::Black);
+    let second = decide(&white, PlayerColor::White);
+    assert_eq!(first.latest.len(), 4);
+    assert_eq!(first.latest, second.latest);
+    assert_eq!(first.action, second.action);
+}
+
 #[test]
 fn all_root_scores_match_the_oracle_at_each_sampled_depth() {
     let mut deeper_colors = [false; 2];
@@ -585,9 +624,9 @@ fn all_root_scores_match_the_oracle_at_each_sampled_depth() {
         let visible = state.visible_state_for(root);
         let mut actions = visible.legal_actions.clone();
         sort_coordinates(&mut actions);
-        let Some(&first) = actions.first() else {
+        if actions.is_empty() {
             continue;
-        };
+        }
         let scheduled = search_depth(&visible);
         let end = match id.as_str() {
             "standard-turn-1" | "midgame-asymmetric" | "placement-forces-skip" => 5,
@@ -606,17 +645,19 @@ fn all_root_scores_match_the_oracle_at_each_sampled_depth() {
                     (position, oracle.minimax(&child, depth - 1, root))
                 })
                 .collect();
-            let max_score = expected.iter().map(|(_, score)| *score).max().unwrap();
-            let winner = expected
-                .iter()
-                .find(|(_, score)| *score == max_score)
-                .unwrap()
-                .0;
             for search in [&mut off, &mut on] {
-                let result = search.score_root(&visible, &actions, first, depth).unwrap();
-                assert_eq!(result.depth, depth);
-                assert_eq!(result.root_scores, expected, "{id} at depth {depth}");
-                assert_eq!(result.position, winner, "{id} at depth {depth}");
+                for &(position, score) in &expected {
+                    let result = search.score_candidate(&visible, position, depth).unwrap();
+                    assert_eq!(
+                        result,
+                        RootScore {
+                            position,
+                            score,
+                            depth
+                        },
+                        "{id} at depth {depth}"
+                    );
+                }
             }
             if depth > scheduled {
                 deeper_colors[usize::from(root == PlayerColor::White)] = true;
@@ -630,110 +671,30 @@ fn all_root_scores_match_the_oracle_at_each_sampled_depth() {
     assert!(deeper_terminal_leaves > 0);
 }
 
-#[cfg(feature = "search-diagnostics")]
 #[test]
-fn scored_turn_reports_only_complete_iterations() {
-    use std::cell::Cell;
-
+fn forced_pass_does_not_search_or_publish_scores() {
     let (_, state) = saved_states()
-        .find(|(id, _)| id == "midgame-asymmetric")
-        .unwrap();
-    let root = state.current_player.unwrap();
-    let visible = state.visible_state_for(root);
-    let mut actions = visible.legal_actions.clone();
-    sort_coordinates(&mut actions);
-    let first = actions[0];
-    let ticks = Cell::new(0);
-    let mut search = Search::new(
-        root,
-        || {
-            ticks.set(ticks.get() + 1);
-            false
-        },
-        Some(Table::new()),
-    );
-    search.score_root(&visible, &actions, first, 1).unwrap();
-    let before_first_publication = ticks.get() - 1;
-    let expected = search.score_root(&visible, &actions, first, 2).unwrap();
-    let next = search.score_root(&visible, &actions, first, 3).unwrap();
-    let before_publication = ticks.get() - 1;
-    assert_ne!(expected.position, first);
-    assert_ne!(expected.position, next.position);
-    assert_ne!(expected.root_scores, next.root_scores);
-
-    // A conflicting hint must never introduce placements absent from the board.
-    let hint = LegalActionHint {
-        legal_actions: vec![Position { row: 8, col: 8 }],
-    };
-    let run = |stop| {
-        let ticks = Cell::new(0);
-        choose_turn(&visible, &hint, || {
-            let tick = ticks.get();
-            ticks.set(tick + 1);
-            tick >= stop
-        })
-    };
-
-    for stop in [0, before_first_publication] {
-        let turn = run(stop);
-        assert_eq!(turn.action, action_for(Some(first)));
-        assert_eq!(turn.diagnostics.depth, 0);
-        assert!(turn.diagnostics.root_scores.is_empty());
-        assert_eq!(turn.diagnostics.stop, "deadline");
-    }
-
-    // The penultimate check is inside the last candidate. The final check
-    // occurs after all its descendants have returned, just before publication.
-    for stop in [before_publication - 1, before_publication] {
-        let turn = run(stop);
-        assert_eq!(turn.action, action_for(Some(expected.position)));
-        assert_eq!(turn.diagnostics.depth, 2);
-        assert_eq!(turn.diagnostics.root_scores, expected.root_scores);
-        assert_eq!(turn.diagnostics.stop, "deadline");
-        assert!(turn.diagnostics.visits > 0);
-
-        let line = turn.diagnostics.line(visible.turn);
-        let (headers, scores) = line.split_once(" root_scores=").unwrap();
-        assert_eq!(
-            headers,
-            format!(
-                "reversi-search turn={} depth=2 visits={} stop=deadline table_bytes={}",
-                visible.turn,
-                turn.diagnostics.visits,
-                transposition::STORAGE_BYTES
-            )
-        );
-        let scores: Vec<Value> = serde_json::from_str(scores).unwrap();
-        assert_eq!(scores.len(), actions.len());
-        for (entry, (position, score)) in scores.iter().zip(&expected.root_scores) {
-            assert_eq!(entry["row"], position.row);
-            assert_eq!(entry["col"], position.col);
-            assert_eq!(entry["score"], *score);
-        }
-    }
-
-    let (_, passed) = saved_states()
         .find(|(id, _)| id == "thirteen-empties")
         .unwrap();
-    let passed = passed.visible_state_for(passed.current_player.unwrap());
-    let turn = choose_turn(
-        &passed,
+    let visible = state.visible_state_for(state.current_player.unwrap());
+    let decision = choose_turn(
+        &visible,
         &LegalActionHint {
             legal_actions: Vec::new(),
         },
+        &[],
         || panic!("a forced pass does not search"),
     );
-    assert_eq!(turn.action, action_for(None));
+    assert_eq!(decision.action, action_for(None));
+    assert!(decision.latest.is_empty());
+    #[cfg(feature = "search-diagnostics")]
     assert_eq!(
-        turn.diagnostics.line(passed.turn),
+        decision.diagnostics.line(visible.turn),
         format!(
             "reversi-search turn={} depth=0 visits=0 stop=pass root_scores=[]",
-            passed.turn
+            visible.turn
         )
     );
-    let interrupted = run(0);
-    assert_eq!(interrupted.diagnostics.depth, 0);
-    assert!(interrupted.diagnostics.root_scores.is_empty());
 }
 
 #[test]
@@ -816,10 +777,10 @@ fn opening_search_reuses_a_transposed_position() {
     assert!(on.stats.table_cutoffs > 0);
 }
 
-/// Replays the observed diagnostic depth with a clock that never expires.
+/// Replays and checks the observed per-root scores from a diagnostic WASI run.
 #[test]
 #[ignore = "requires NDJSON observations from a local diagnostic WASI run"]
-fn diagnostic_actions_match_completed_depth() {
+fn diagnostic_actions_match_candidate_snapshot() {
     let path = std::env::var_os("REVERSI_DIAGNOSTIC_REPLAY").expect("diagnostic replay path");
     let observations = std::fs::read_to_string(path).expect("read diagnostic replay");
     let mut count = 0;
@@ -828,33 +789,34 @@ fn diagnostic_actions_match_completed_depth() {
         let params: ReversiPlayerTurnParams =
             serde_json::from_value(row["params"].clone()).unwrap();
         let observed: Action = serde_json::from_value(row["action"].clone()).unwrap();
-        let depth: u8 = serde_json::from_value(row["search"]["depth"].clone()).unwrap();
         let state = &params.visible_state;
         let BelievedTurn {
             current_player,
             mut legal_actions,
         } = infer_believed_turn(state, &params.legal_action_hint);
         sort_coordinates(&mut legal_actions);
-        let expected = if depth == 0 || legal_actions.is_empty() {
-            action_for(legal_actions.first().copied())
-        } else {
-            let mut single = Search::new(current_player, || false, None);
-            let mut iterative = Search::new(current_player, || false, Some(Table::new()));
-            let exact = single.best_move(state, &legal_actions, depth).unwrap();
-            let mut actual = None;
-            for iteration in 1..=depth {
-                actual = iterative
-                    .best_move(state, &legal_actions, iteration)
-                    .unwrap();
-            }
-            assert_eq!(
-                actual, exact,
-                "score and move at turn {} depth {depth}",
-                state.turn
-            );
-            action_for(exact.map(|(position, _)| position))
-        };
-        assert_eq!(observed, expected, "turn {} depth {depth}", state.turn);
+        let mut scores = Vec::new();
+        let mut uncached = Search::new(current_player, || false, None);
+        for (entry, &position) in row["selection"]["root_scores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(&legal_actions)
+        {
+            let depth = serde_json::from_value(entry["depth"].clone()).unwrap();
+            assert_eq!(entry["row"], position.row);
+            assert_eq!(entry["col"], position.col);
+            let exact = uncached.score_candidate(state, position, depth).unwrap();
+            assert_eq!(entry["score"], exact.score);
+            scores.push(exact);
+        }
+        assert_eq!(
+            scores.len(),
+            row["selection"]["root_scores"].as_array().unwrap().len()
+        );
+        let seed = selection_seed(row["match_id"].as_str().unwrap_or_default(), state.turn);
+        let selected = sample_position(&scores, &seed).or_else(|| legal_actions.first().copied());
+        assert_eq!(observed, action_for(selected), "turn {}", state.turn);
         count += 1;
     }
     assert!(count > 0);

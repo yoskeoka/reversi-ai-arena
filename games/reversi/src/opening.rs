@@ -122,8 +122,14 @@ pub fn select_opening(data: &[u8], seed: &[u8]) -> Result<OpeningMoves, String> 
     parse_row(&rows[row])
 }
 
-fn select_index(rows: u64, seed: &[u8]) -> u64 {
-    let threshold = rows.wrapping_neg() % rows;
+/// Draws a uniform index in `0..count` using the seeded XOT counter stream.
+///
+/// # Panics
+///
+/// Panics if `count` is zero.
+pub fn select_index(count: u64, seed: &[u8]) -> u64 {
+    assert!(count > 0, "index selection requires a positive count");
+    let threshold = count.wrapping_neg() % count;
     for counter in 0..=u64::MAX {
         let mut digest = Sha256::new();
         digest.update(seed);
@@ -131,7 +137,7 @@ fn select_index(rows: u64, seed: &[u8]) -> u64 {
         let hash = digest.finalize();
         let sample = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 gives 32 bytes"));
         if sample >= threshold {
-            return sample % rows;
+            return sample % count;
         }
     }
     unreachable!("all SHA-256 samples rejected")
@@ -143,11 +149,17 @@ mod tests {
 
     #[test]
     fn seeded_selection_is_repeatable_and_varies_with_seed() {
-        assert_eq!(select_index(10_784, b"test"), select_index(10_784, b"test"));
+        assert_eq!(select_index(10_784, b"test"), 5_950);
         let selected: HashSet<_> = (0_u32..32)
             .map(|n| select_index(10_784, &n.to_be_bytes()))
             .collect();
         assert!(selected.len() > 1);
+    }
+
+    #[test]
+    fn selection_retries_after_a_sample_below_the_threshold() {
+        // For seed [2], counter zero is below the threshold for this count.
+        assert_eq!(select_index((1 << 63) + 1, &[2]), 8_664_750_397_058_892_875);
     }
 
     #[test]
